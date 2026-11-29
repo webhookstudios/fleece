@@ -5,15 +5,11 @@ import gi
 
 gi.require_version('GtkSource', '5')
 
-from gi.repository import Adw, GLib, GObject, Gtk, GtkSource, Pango  # noqa: E402
+from gi.repository import GLib, GObject, Gtk, GtkSource, Pango  # noqa: E402
+
+from . import theme  # noqa: E402
 
 MAX_BYTES = 8 * 1024 * 1024
-
-
-def _scheme():
-    dark = Adw.StyleManager.get_default().get_dark()
-    manager = GtkSource.StyleSchemeManager.get_default()
-    return manager.get_scheme('Adwaita-dark' if dark else 'Adwaita') or manager.get_scheme('classic')
 
 
 class EditorTab(Gtk.Box):
@@ -26,8 +22,7 @@ class EditorTab(Gtk.Box):
         super().__init__()
         self.path = path
         self.buffer = GtkSource.Buffer(highlight_matching_brackets=True)
-        self.buffer.set_style_scheme(_scheme())
-        Adw.StyleManager.get_default().connect('notify::dark', lambda *_: self.buffer.set_style_scheme(_scheme()))
+        theme.follow(self.buffer)  # editor colors from the Sedge theme
 
         self.view = GtkSource.View(
             buffer=self.buffer, monospace=True, show_line_numbers=True, highlight_current_line=True,

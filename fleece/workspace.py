@@ -12,7 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, Vte  # noqa: E402
 from .assistant import AssistantPanel  # noqa: E402
 from .editor import EditorTab, FindBar  # noqa: E402
 from .filetree import HIDDEN, FileTree  # noqa: E402
-from . import runner  # noqa: E402
+from . import runner, theme  # noqa: E402
 
 try:
     gi.require_version('WebKit', '6.0')
@@ -21,6 +21,9 @@ except (ValueError, ImportError):
     WebKit = None
 
 HOME = os.path.expanduser('~')
+# The terminal's 16 colors: mid-tone, so prompts and ls stay readable on light and dark themes alike.
+TERMINAL_COLORS = ('#3d3846', '#c01c28', '#26a269', '#c88800', '#1e78e4', '#9141ac', '#0a9cbf', '#9a9996',
+                   '#5e5c64', '#e01b24', '#33b87a', '#d9a40b', '#3d8fef', '#a75cc4', '#14b0d6', '#c0bfbc')
 
 
 def short(path):
@@ -66,7 +69,10 @@ class CodeWorkspace(Gtk.Box):
         other.append('Settings', 'win.settings')
         other.append('About Fleece', 'app.about')
         self.menu.append_section(None, other)
-        header.pack_end(Gtk.MenuButton(icon_name='open-menu-symbolic', menu_model=self.menu, primary=True))
+        menu_button = Gtk.MenuButton(icon_name='open-menu-symbolic', menu_model=self.menu, primary=True)
+        if theme.current():
+            theme.current().add_to_menu(menu_button)
+        header.pack_end(menu_button)
 
         self.ai_toggle = Gtk.ToggleButton(icon_name='chat-bubble-text-symbolic', active=True,
                                           tooltip_text='Show or hide the assistant (Ctrl+L focuses it)')
@@ -241,7 +247,10 @@ class CodeWorkspace(Gtk.Box):
         self.terminal = Vte.Terminal(vexpand=True, hexpand=True, scrollback_lines=10000)
         self.terminal.set_font(Pango.FontDescription.from_string('Monospace 10.5'))
         self._terminal_colors()
-        Adw.StyleManager.get_default().connect('notify::dark', lambda *_: self._terminal_colors())
+        if theme.current():
+            theme.current().connect('changed', lambda *_: self._terminal_colors())
+        else:
+            Adw.StyleManager.get_default().connect('notify::dark', lambda *_: self._terminal_colors())
         self.terminal.connect('child-exited', lambda *_: self._respawn())
         scroll = Gtk.ScrolledWindow(vexpand=True)
         scroll.set_child(self.terminal)
@@ -250,10 +259,18 @@ class CodeWorkspace(Gtk.Box):
 
     def _terminal_colors(self):
         dark = Adw.StyleManager.get_default().get_dark()
+        pal = theme.current().palette() if theme.current() else {}
         fg, bg = Gdk.RGBA(), Gdk.RGBA()
-        fg.parse('#e6e6e6' if dark else '#2e3436')
-        bg.parse('#1d1d20' if dark else '#fbfbfb')
-        self.terminal.set_colors(fg, bg, None)
+        if not fg.parse(pal.get('window_fg', '')):
+            fg.parse('#e6e6e6' if dark else '#2e3436')
+        if not bg.parse(pal.get('view_bg', '')):
+            bg.parse('#1d1d20' if dark else '#fbfbfb')
+        colors = []
+        for hex_ in TERMINAL_COLORS:
+            c = Gdk.RGBA()
+            c.parse(hex_)
+            colors.append(c)
+        self.terminal.set_colors(fg, bg, colors)
 
     def _build_preview(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=260)

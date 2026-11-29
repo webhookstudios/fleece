@@ -4,7 +4,7 @@ import time
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from . import APP_ID
+from . import APP_ID, theme
 from .ollama import Client, OllamaError
 from . import render as render_module
 from .render import render
@@ -232,7 +232,10 @@ class FleeceWindow(Adw.ApplicationWindow):
         menu.append('Get models…', 'win.models')
         menu.append('Settings', 'win.settings')
         menu.append('About Fleece', 'app.about')
-        header.pack_end(Gtk.MenuButton(icon_name='open-menu-symbolic', menu_model=menu, primary=True))
+        menu_button = Gtk.MenuButton(icon_name='open-menu-symbolic', menu_model=menu, primary=True)
+        if theme.current():
+            theme.current().add_to_menu(menu_button)
+        header.pack_end(menu_button)
         view.add_top_bar(header)
 
         self.banner = Adw.Banner(title="Can't reach Ollama", button_label='Try again')

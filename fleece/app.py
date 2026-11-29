@@ -53,6 +53,10 @@ class FleeceApp(Adw.Application):
         provider.load_from_path(os.path.join(HERE, 'style.css'))
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        # The Sedge theme picker: colors, light or dark, and accent, in both main menus.
+        from . import render, theme
+        self.theme = theme.setup()
+        self.theme.connect('changed', lambda *_: render.restyle())
         icons = os.path.join(os.path.dirname(HERE), 'data', 'icons')
         if os.path.isdir(icons):
             theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())

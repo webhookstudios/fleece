@@ -10,7 +10,7 @@ gi.require_version('GtkSource', '5')
 
 from gi.repository import Adw, Gdk, GLib, Gtk, GtkSource, Pango  # noqa: E402
 
-from . import edits  # noqa: E402
+from . import edits, theme  # noqa: E402
 from .ollama import OllamaError  # noqa: E402
 from .render import render  # noqa: E402
 
@@ -73,12 +73,6 @@ def coding_tip(name, details):
             'more reliably.')
 
 
-def _scheme():
-    dark = Adw.StyleManager.get_default().get_dark()
-    manager = GtkSource.StyleSchemeManager.get_default()
-    return manager.get_scheme('Adwaita-dark' if dark else 'Adwaita')
-
-
 class ChangeCard(Gtk.Box):
     """One suggested change: a diff, and Apply / Reject."""
 
@@ -106,7 +100,7 @@ class ChangeCard(Gtk.Box):
         self.append(head)
 
         buf = GtkSource.Buffer(language=GtkSource.LanguageManager.get_default().get_language('diff'))
-        buf.set_style_scheme(_scheme())
+        theme.follow(buf)
         shown = edits.diff(search, replace) or replace
         buf.set_text(shown)
         view = GtkSource.View(buffer=buf, editable=False, monospace=True, cursor_visible=False,

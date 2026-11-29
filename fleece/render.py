@@ -137,6 +137,7 @@ def _code_block(code, lang):
 
     body = Gtk.Label(use_markup=True, xalign=0, selectable=True, wrap=False)
     body.set_markup(_highlight(code, lang))
+    body._fleece_code = (code, lang)  # for restyle()
     body.add_css_class('code-body')
     scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
                                   vscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True)
@@ -242,3 +243,20 @@ def render(text):
     except Exception:
         box.append(_label(esc(text)))
     return box
+
+
+def _descendants(widget):
+    child = widget.get_first_child()
+    while child:
+        yield child
+        yield from _descendants(child)
+        child = child.get_next_sibling()
+
+
+def restyle():
+    """Colors every code block in every window again, after the theme turns light or dark."""
+    for win in Gtk.Window.list_toplevels():
+        for widget in _descendants(win):
+            code = getattr(widget, '_fleece_code', None) if isinstance(widget, Gtk.Label) else None
+            if code:
+                widget.set_markup(_highlight(*code))

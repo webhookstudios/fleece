@@ -1,11 +1,15 @@
-# Fleece 2.0.0
+# Fleece 2.0.1
 
-Fleece is now one program for **Windows, Mac and Linux**, rewritten in Rust. Your chats and settings from Fleece 1.x carry over.
+A new look for the icon. Everything else works exactly as before.
 
-- **Runs everywhere:** a Windows installer, a Mac app (Apple silicon and Intel) and a Linux package. Nothing extra to install apart from Ollama; Code mode no longer needs extra system packages.
-- **Code mode's Output panel** replaces the built-in terminal: Run prints there, you can type input for your program, and you can type commands of your own.
-- **Live preview** now opens in your own browser, and still reloads every time you save.
-- **Go to line** (Ctrl+G) is new, Tab indents with spaces, Shift+Tab un-indents, and Enter keeps the indentation.
-- **Removing a model** now asks first.
-- A small **Policies** link at the bottom left explains what Fleece keeps and who it talks to.
-- The Ollama address must be a plain `http://` address (as Ollama uses by default).
+- The app icon has a warm gold touch, matching the newer apps in the family.
+
+## Installing
+
+| System | File |
+| --- | --- |
+| Linux (Ubuntu 22.04 or newer) | `fleece_2.0.1_amd64.deb` |
+| Windows 10 and 11 | `Fleece-2.0.1-windows-x64-setup.exe` |
+| Mac | `Fleece-2.0.1-mac-universal.dmg` |
+
+The Windows and Mac files aren't signed with a paid certificate. On Windows choose **More info**, then **Run anyway**. On a Mac, open the app once, then choose **Open Anyway** under System Settings › Privacy & Security.

@@ -42,14 +42,14 @@ Small general chat models can write code that looks right but doesn't run, and t
 
 | System | File |
 |---|---|
-| Windows 10 and 11 (64-bit) | `Fleece-2.0.0-windows-x64-setup.exe` |
-| Mac (Apple silicon and Intel, macOS 11 or newer) | `Fleece-2.0.0-mac-universal.dmg` |
-| Linux (Ubuntu 22.04 or newer, Debian 12 or newer) | `fleece_2.0.0_amd64.deb` |
+| Windows 10 and 11 (64-bit) | `Fleece-2.0.1-windows-x64-setup.exe` |
+| Mac (Apple silicon and Intel, macOS 11 or newer) | `Fleece-2.0.1-mac-universal.dmg` |
+| Linux (Ubuntu 22.04 or newer, Debian 12 or newer) | `fleece_2.0.1_amd64.deb` |
 
 Get them from the [latest release](https://github.com/webhookstudios/fleece/releases/latest). On Linux:
 
 ```bash
-sudo apt install ./fleece_2.0.0_amd64.deb
+sudo apt install ./fleece_2.0.1_amd64.deb
 ```
 
 The Mac app isn't signed with an Apple Developer ID yet, so the first time, right-click it and choose **Open**. The Windows installer isn't signed either; choose **More info**, then **Run anyway**.

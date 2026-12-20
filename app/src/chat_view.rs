@@ -82,9 +82,10 @@ fn mode_switch(app: &mut FleeceApp, ui: &mut Ui) {
 }
 
 fn main_menu(app: &mut FleeceApp, button: &egui::Response) {
-    egui::Popup::menu(button).show(|ui| {
+    // A click on the themes header or switch keeps the menu open; the items close it themselves.
+    egui::Popup::menu(button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         let c = &mut app.config;
-        if kit::theme_picker(ui, &mut c.theme, &mut c.scheme, &mut c.accent).changed {
+        if kit::shared::theme_section(ui, &mut app.follower, &mut c.theme, &mut c.scheme, &mut c.accent).changed {
             app.save_config();
         }
         ui.separator();

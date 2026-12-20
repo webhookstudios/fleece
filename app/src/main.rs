@@ -85,6 +85,10 @@ impl eframe::App for Shell {
             app::Mode::Code => code_view::window(&mut self.0, ui),
         }
         dialogs::show(&mut self.0, &ctx);
+        let a = &mut self.0;
+        if sedge_kit::shared::overlays(&ctx, &mut a.follower, &mut a.config.theme, &mut a.config.scheme, &mut a.config.accent).changed {
+            a.save_config();
+        }
         self.0.frame_end(&ctx);
     }
 

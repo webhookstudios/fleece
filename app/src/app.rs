@@ -78,6 +78,8 @@ pub struct FleeceApp {
     pub ctx: egui::Context,
     pub paths: Paths,
     pub config: Config,
+    /// Keeps Fleece in the shared Sedge look (webhookstudios/theme.json).
+    pub follower: sedge_kit::shared::Follower,
     pub store: ChatStore,
     pub tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -120,7 +122,11 @@ impl FleeceApp {
         egui_extras::install_image_loaders(&ctx);
         install_fonts(&ctx);
         let paths = Paths::get();
+        let existed = Config::path(&paths.config).exists();
         let mut config = Config::load(&paths.config);
+        // A look carried over from Fleece 1.x counts as the user's own too.
+        let existed = existed || !sedge_kit::shared::Look::of(&config.theme, &config.scheme, &config.accent).is_default();
+        let follower = sedge_kit::shared::Follower::new("io.github.webhookstudios.Fleece", "Fleece", &mut config.theme, &mut config.scheme, &mut config.accent, existed);
         if let Some(folder) = &args.code {
             config.last_project = folder.to_string_lossy().into();
             config.mode = "code".into();
@@ -160,6 +166,7 @@ impl FleeceApp {
             look: None,
             allow_close: false,
             config,
+            follower,
         };
         app.refresh_models();
         if app.config.mode == "code" {
@@ -184,6 +191,10 @@ impl FleeceApp {
     // ---- each frame ----------------------------------------------------------------------
 
     pub fn frame_start(&mut self, ctx: &egui::Context) {
+        let c = &mut self.config;
+        if self.follower.poll(ctx, &mut c.theme, &mut c.scheme, &mut c.accent) {
+            self.save_config();
+        }
         let system_dark = ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true);
         let look = (self.config.theme.clone(), self.config.scheme.clone(), self.config.accent.clone(), system_dark);
         if self.look.as_ref() != Some(&look) {

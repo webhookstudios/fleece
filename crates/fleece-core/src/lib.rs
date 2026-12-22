@@ -5,10 +5,13 @@
 
 pub mod assistant;
 pub mod edits;
+pub mod hub;
+pub mod machine;
 pub mod ollama;
 pub mod preview;
 pub mod runner;
 pub mod store;
+pub mod updater;
 
 pub use ollama::{Client, ModelInfo, OllamaError};
 pub use store::{Chat, ChatStore, ChatSummary, Config, Message, Paths, ProjectSettings};
@@ -112,10 +115,10 @@ pub fn now() -> f64 {
 pub fn human(size: u64) -> String {
     let mut s = size as f64;
     for unit in ["B", "KB", "MB", "GB"] {
-        if s < 1024.0 || unit == "GB" {
+        if s < 1000.0 || unit == "GB" {
             return if unit == "B" || unit == "KB" { format!("{s:.0} {unit}") } else { format!("{s:.1} {unit}") };
         }
-        s /= 1024.0;
+        s /= 1000.0;
     }
     unreachable!()
 }
@@ -135,7 +138,7 @@ mod tests {
     #[test]
     fn sizes() {
         assert_eq!(human(500), "500 B");
-        assert_eq!(human(5 * 1024 * 1024 * 1024), "5.0 GB");
+        assert_eq!(human(5_000_000_000), "5.0 GB");
         assert_eq!(new_id().len(), 32);
     }
 }

@@ -2,11 +2,11 @@
 Type=Application
 Name=Fleece
 GenericName=Local AI Chat
-Comment=Chat with the AI models on your computer, using Ollama
+Comment=Chat, code and make pictures with AI on your computer
 Exec=fleece
 Icon=io.github.webhookstudios.Fleece
 Terminal=false
 StartupNotify=true
 StartupWMClass=io.github.webhookstudios.Fleece
 Categories=Utility;Development;
-Keywords=sedge;ollama;ai;chat;llm;assistant;local;code;editor;
+Keywords=sedge;ollama;ai;chat;llm;assistant;local;code;editor;image;picture;generator;

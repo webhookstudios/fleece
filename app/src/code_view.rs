@@ -650,11 +650,11 @@ fn assistant(app: &mut FleeceApp, ui: &mut Ui) {
                 let mut pick = None;
                 ui.add_enabled_ui(!models.is_empty() && !ai.streaming(), |ui| {
                     egui::ComboBox::from_id_salt("code-model")
-                        .selected_text(RichText::new(if current.is_empty() { "No models".into() } else { current.clone() }).strong())
+                        .selected_text(RichText::new(if current.is_empty() { "No models".into() } else { fleece_core::hub::display_name(&current) }).strong())
                         .height(320.0)
                         .show_ui(ui, |ui| {
                             for m in &models {
-                                if ui.selectable_label(*m == current, m).clicked() {
+                                if ui.selectable_label(*m == current, fleece_core::hub::display_name(m)).clicked() {
                                     pick = Some(m.clone());
                                 }
                             }

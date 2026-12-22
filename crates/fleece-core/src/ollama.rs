@@ -180,20 +180,68 @@ impl Client {
     }
 }
 
-/// Recommended models: name, short description, approximate download size.
-pub const RECOMMENDED: &[(&str, &str, &str)] = &[
-    ("llama3.2:3b", "Small and quick. A good first model for everyday questions.", "2.0 GB"),
-    ("gemma3:4b", "A capable all-rounder. Good writing, and it can read images.", "3.3 GB"),
-    ("phi4-mini", "A compact model that is strong at reasoning for its size.", "2.5 GB"),
-    ("qwen3:8b", "Thinks before it answers. Strong at maths, code and planning.", "5.2 GB"),
-    ("llama3.1:8b", "A larger, more capable general model. Wants about 8 GB of RAM.", "4.9 GB"),
-    ("qwen2.5-coder:7b", "Tuned for writing and explaining code. The best choice for Code mode.", "4.7 GB"),
-    ("qwen2.5-coder:3b", "A small coding model. Quick, and good at following edit instructions.", "1.9 GB"),
-    ("deepseek-r1:8b", "Shows its reasoning step by step on harder problems.", "5.2 GB"),
-    ("mistral", "Fast and capable. A long-time favorite.", "4.1 GB"),
+/// A model Fleece suggests.
+#[derive(Debug, Clone, Copy)]
+pub struct Pick {
+    /// The name to give Ollama.
+    pub name: &'static str,
+    pub blurb: &'static str,
+    /// The download, in bytes.
+    pub size: u64,
+    /// It only uses a part of itself for each word, so it stays quick when it doesn't fit on
+    /// the graphics card.
+    pub mixture: bool,
+    pub coding: bool,
+}
+
+const fn pick(name: &'static str, tenths_of_gb: u64, mixture: bool, coding: bool, blurb: &'static str) -> Pick {
+    Pick { name, blurb, size: tenths_of_gb * 100_000_000, mixture, coding }
+}
+
+/// Recommended models, smallest first. Sizes are from Ollama's library, December 2026.
+pub const RECOMMENDED: &[Pick] = &[
+    pick("qwen2.5-coder:3b", 19, false, true, "A small coding model. Quick, and good at following edit instructions."),
+    pick("llama3.2", 20, false, false, "Small and quick. A good first model for everyday questions."),
+    pick("qwen3.5:4b", 33, false, false, "A capable all-rounder for its size. It can read images."),
+    pick("qwen2.5-coder:7b", 47, false, true, "Tuned for writing and explaining code. The best small choice for Code mode."),
+    pick("qwen3.5:9b", 66, false, false, "Better answers than the small models, and it fits most graphics cards."),
+    pick("gemma4:12b", 80, false, false, "Good writing, and it can read images."),
+    pick("gpt-oss:20b", 138, true, false, "Thinks before it answers. Strong at reasoning, and quick for its size."),
+    pick("devstral-small-2:24b", 152, false, true, "Made for changing code across a project."),
+    pick("qwen3.8:27b", 177, false, false, "Careful, detailed answers. Best with a large graphics card."),
+    pick("qwen3-coder:30b", 186, true, true, "A big step up for Code mode, and quick for its size."),
+    pick("gemma4:26b", 187, true, false, "Strong writing and image reading, and quick for its size."),
+    pick("muse-glimmer-1.5:30b", 192, false, false, "Strong at coding and multi-step work, and it can read images. Best with a large graphics card."),
+    pick("nemotron-3-nano:30b", 243, true, false, "Good at reasoning, planning and long documents."),
+    pick("qwen4:35b-a3b", 370, true, false, "One of the strongest models a home computer can run."),
+    pick("qwen3-coder-next", 517, true, true, "The largest coding model here, for computers with 64 GB of memory."),
+    pick("gpt-oss:120b", 654, true, false, "A very large reasoning model, for computers with 96 GB of memory or more."),
 ];
 
-pub const CODING: &[&str] = &["qwen2.5-coder:7b", "qwen2.5-coder:3b"];
+/// Did this model fail to start because it is newer than this Ollama?
+pub fn too_new(error: &str) -> bool {
+    ["unknown pre-tokenizer type", "unknown model architecture", "unsupported model architecture"].iter().any(|s| error.contains(s))
+}
+
+/// Why a download failed, in plain words where Ollama's own are not.
+pub fn plain_pull_error(e: &str) -> String {
+    if let Some(rest) = e.split("requires ollama version ").nth(1).or_else(|| e.split("requires Ollama version ").nth(1)) {
+        let need = rest.split_whitespace().next().unwrap_or("").trim_start_matches('v');
+        let have = rest.split("current version is ").nth(1).map(|v| v.trim_start_matches('v').trim_end_matches([')', '.']));
+        let have = have.map(|h| format!(" You have {h}.")).unwrap_or_default();
+        return format!("This model needs Ollama {need} or newer.{have} Update Ollama from ollama.com/download, then try again.");
+    }
+    if e.contains("sharded GGUF") {
+        return "This model is split into several files, which Ollama can't download yet. Try another size or another page.".into();
+    }
+    if e.contains("file does not exist") {
+        return "Ollama has no model with that name.".into();
+    }
+    if e.contains("no space left") {
+        return "There isn't enough free space on this disk for that model.".into();
+    }
+    e.to_string()
+}
 
 /// "name:latest" → "name".
 pub fn base_name(name: &str) -> &str {
@@ -209,6 +257,18 @@ mod tests {
         assert_eq!(Client::new("").host, DEFAULT_HOST);
         assert_eq!(Client::new("localhost:11434/").host, "http://localhost:11434");
         assert_eq!(base_name("mistral:latest"), "mistral");
+    }
+
+    #[test]
+    fn pull_errors() {
+        assert_eq!(
+            plain_pull_error("model requires ollama version v0.40.21 or newer (current version is v0.40.15)"),
+            "This model needs Ollama 0.40.21 or newer. You have 0.40.15. Update Ollama from ollama.com/download, then try again."
+        );
+        assert!(plain_pull_error("400: only contains sharded GGUF files.").starts_with("This model is split"));
+        assert_eq!(plain_pull_error("other"), "other");
+        assert!(too_new("error loading model vocabulary: unknown pre-tokenizer type: 'inkling2'"));
+        assert!(!too_new("out of memory"));
     }
 
     #[test]

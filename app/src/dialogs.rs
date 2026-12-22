@@ -4,11 +4,14 @@
 use std::path::PathBuf;
 
 use egui::{Align, Layout, RichText, Ui, Vec2};
-use fleece_core::ollama::{CODING, RECOMMENDED, base_name};
+use fleece_core::hub::{Choice, SUGGESTED, display_name};
+use fleece_core::machine::Fit;
+use fleece_core::updater;
+use fleece_core::ollama::{Pick, RECOMMENDED, base_name};
 use fleece_core::{human, short};
 use sedge_kit::{self as kit, icons};
 
-use crate::app::{FleeceApp, Mode};
+use crate::app::{AskUpdate, FleeceApp, Mode, ModelsTab};
 use crate::code::{After, Confirm, NameKind};
 
 fn window(title: &str) -> egui::Window<'_> {
@@ -50,6 +53,7 @@ pub fn show(app: &mut FleeceApp, ctx: &egui::Context) {
     about(app, ctx);
     tip(app, ctx);
     remove_model(app, ctx);
+    update_ollama(app, ctx);
     if app.mode == Mode::Code && app.code.is_some() {
         unsaved(app, ctx);
         run_settings(app, ctx);
@@ -61,6 +65,25 @@ pub fn show(app: &mut FleeceApp, ctx: &egui::Context) {
 }
 
 // ---- settings ----------------------------------------------------------------------------------
+
+/// A setting: its name and what it does on the left, the control on the right.
+fn setting_row(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut Ui)) {
+    let p = kit::palette(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.set_min_height(44.0);
+        ui.vertical(|ui| {
+            // A set width: left to itself, the text wraps to a few letters a line.
+            ui.set_width(320.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(title);
+            ui.add(egui::Label::new(RichText::new(about).size(12.5).color(p.muted)).wrap());
+        });
+        // Against the right edge, so the controls line up.
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.horizontal(control);
+        });
+    });
+}
 
 fn settings(app: &mut FleeceApp, ctx: &egui::Context) {
     if !app.dialogs.settings {
@@ -85,25 +108,14 @@ fn settings(app: &mut FleeceApp, ctx: &egui::Context) {
         ui.add_space(12.0);
         ui.label(kit::display("Answers", 17.0));
         let c = &mut app.config;
-        egui::Grid::new("answers").num_columns(2).spacing(Vec2::new(16.0, 10.0)).show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.label("Creativity");
-                ui.label(RichText::new("Lower is more focused, higher is more varied").size(12.0).color(p.muted));
-            });
+        setting_row(ui, "Creativity", "Lower is more focused, higher is more varied", |ui| {
             save |= ui.add(egui::Slider::new(&mut c.temperature, 0.0..=2.0).step_by(0.1).fixed_decimals(1)).changed();
-            ui.end_row();
-            ui.vertical(|ui| {
-                ui.label("Memory length");
-                ui.label(RichText::new("Tokens. Larger remembers more and uses more memory").size(12.0).color(p.muted));
-            });
+        });
+        setting_row(ui, "Memory length", "Tokens. Larger remembers more and uses more memory", |ui| {
             save |= ui.add(egui::DragValue::new(&mut c.num_ctx).range(1024..=131072).speed(256.0)).changed();
-            ui.end_row();
-            ui.vertical(|ui| {
-                ui.label("Let thinking models think");
-                ui.label(RichText::new("Shows their reasoning above the answer").size(12.0).color(p.muted));
-            });
-            save |= ui.checkbox(&mut c.show_thinking, "").changed();
-            ui.end_row();
+        });
+        setting_row(ui, "Let thinking models think", "Shows their reasoning above the answer", |ui| {
+            save |= kit::shared::toggle(ui, &mut c.show_thinking).changed();
         });
         ui.add_space(12.0);
         ui.label(kit::display("Instructions for every chat", 17.0));
@@ -127,110 +139,336 @@ fn settings(app: &mut FleeceApp, ctx: &egui::Context) {
 
 // ---- models ------------------------------------------------------------------------------------
 
-fn download_row(app: &mut FleeceApp, ui: &mut Ui, name: &str, blurb: &str, size: &str, installed: bool) {
+/// "Runs well", with a dot: green, plain, amber or red.
+fn fit_label(ui: &mut Ui, fit: Fit) {
+    let p = kit::palette(ui.ctx());
+    let base = match fit {
+        Fit::Fast => egui::Color32::from_rgb(0x3f, 0xa3, 0x5c),
+        Fit::Well => egui::Color32::from_rgb(0x6f, 0x9e, 0x3a),
+        Fit::Slow => egui::Color32::from_rgb(0xc7, 0x8a, 0x1e),
+        Fit::TooBig => egui::Color32::from_rgb(0xc4, 0x4f, 0x43),
+    };
+    let r = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), egui::Sense::hover());
+        ui.painter().circle_filled(rect.center(), 4.0, base);
+        ui.label(RichText::new(fit.label()).size(12.5).color(kit::mix(base, p.fg, 0.45)));
+    });
+    r.response.on_hover_text(fit.about());
+}
+
+struct Row<'a> {
+    /// The name to give Ollama.
+    name: &'a str,
+    title: &'a str,
+    blurb: &'a str,
+    size: Option<u64>,
+    fit: Option<Fit>,
+    best: bool,
+    installed: bool,
+}
+
+fn download_row(app: &mut FleeceApp, ui: &mut Ui, row: Row) {
     let p = kit::palette(ui.ctx());
     ui.horizontal(|ui| {
-        ui.set_min_height(50.0);
+        ui.set_min_height(if row.blurb.is_empty() { 40.0 } else { 62.0 });
         ui.vertical(|ui| {
-            ui.set_max_width(330.0);
-            ui.label(RichText::new(name).strong());
-            match app.downloads.get(name) {
-                Some(d) => {
-                    let text = match (d.done, d.total) {
-                        (Some(a), Some(b)) if b > 0 => format!("{} of {}", human(a), human(b)),
-                        _ => {
-                            let mut s = d.status.clone();
-                            if let Some(f) = s.get_mut(0..1) {
-                                f.make_ascii_uppercase();
-                            }
-                            s
+            ui.set_width(390.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().interact_size.y = 18.0;
+            ui.horizontal(|ui| {
+                ui.add(egui::Label::new(RichText::new(row.title).strong()).truncate());
+                if row.best {
+                    kit::badge(ui, "Good match");
+                }
+            });
+            if !row.blurb.is_empty() {
+                ui.add(egui::Label::new(RichText::new(row.blurb).size(12.5).color(p.muted)).wrap());
+            }
+            if let Some(d) = app.downloads.get(row.name) {
+                let text = match (d.done, d.total) {
+                    (Some(a), Some(b)) if b > 0 => format!("{} of {}", human(a), human(b)),
+                    _ => {
+                        let mut s = d.status.clone();
+                        if let Some(f) = s.get_mut(0..1) {
+                            f.make_ascii_uppercase();
                         }
-                    };
-                    ui.label(RichText::new(text).size(12.5).color(p.muted));
-                }
-                None if !blurb.is_empty() => {
-                    ui.add(egui::Label::new(RichText::new(format!("{blurb} · {size}")).size(12.5).color(p.muted)).wrap());
-                }
-                None => {}
+                        s
+                    }
+                };
+                ui.label(RichText::new(text).size(12.5).color(p.muted));
+            } else if row.size.is_some() || row.fit.is_some() {
+                ui.horizontal(|ui| {
+                    if let Some(size) = row.size {
+                        ui.label(RichText::new(human(size)).size(12.5).color(p.muted));
+                    }
+                    if let Some(fit) = row.fit {
+                        fit_label(ui, fit);
+                    }
+                });
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if let Some(d) = app.downloads.get(name) {
-                if kit::icon_button_sized(ui, icons::X, "Cancel", 15.0, true, None).clicked() {
+            if let Some(d) = app.downloads.get(row.name) {
+                let frac = match (d.done, d.total) {
+                    (Some(a), Some(b)) if b > 0 => Some(a as f32 / b as f32),
+                    _ => None,
+                };
+                if kit::progress_ring(ui, frac, "Cancel the download").clicked() {
                     d.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
-                let frac = match (d.done, d.total) {
-                    (Some(a), Some(b)) if b > 0 => a as f32 / b as f32,
-                    _ => 0.0,
-                };
-                ui.add(egui::ProgressBar::new(frac).desired_width(130.0).animate(d.total.is_none()));
-            } else if installed {
+                if let Some(f) = frac {
+                    ui.label(RichText::new(format!("{:.0}%", (f * 100.0).floor())).size(12.5).color(p.muted));
+                }
+            } else if row.installed {
                 ui.add_enabled(false, egui::Button::new("Installed"));
+            } else if row.fit == Some(Fit::TooBig) {
+                if ui.button("Download").on_hover_text("This is probably too big for this computer.").clicked() {
+                    app.download(row.name);
+                }
             } else if kit::suggested_button(ui, "Download").clicked() {
-                app.download(name);
+                app.download(row.name);
             }
         });
     });
+}
+
+/// The strongest suggested model that runs well and leaves half the memory for other things.
+fn best_pick(app: &FleeceApp, coding: bool) -> Option<&'static str> {
+    if !app.ollama_is_here() {
+        return None;
+    }
+    let m = &app.machine;
+    let ok = |r: &&Pick| r.coding == coding && r.size <= m.ram / 2 && m.fit(r.size, r.mixture).is_some_and(|f| f <= Fit::Well);
+    RECOMMENDED.iter().filter(ok).max_by_key(|r| r.size).map(|r| r.name)
+}
+
+/// The size to suggest: near four bits per weight if it fits, or the biggest that does.
+fn best_choice(app: &FleeceApp, list: &[Choice], mixture: bool) -> Option<usize> {
+    if !app.ollama_is_here() {
+        return None;
+    }
+    let good = |c: &Choice| app.machine.fit(c.size, mixture).is_some_and(|f| f != Fit::TooBig);
+    let four = ["Q4_K_M", "UD-Q4_K_XL", "UD-Q4_K_M", "Q4_K_S", "Q4_K", "Q4_0"];
+    four.iter().find_map(|l| list.iter().position(|c| c.label == *l && good(c))).or_else(|| {
+        let four_size = list.iter().find(|c| c.label.contains("Q4")).map_or(u64::MAX, |c| c.size);
+        list.iter().rposition(|c| c.size <= four_size && good(c))
+    })
+}
+
+fn hub(app: &mut FleeceApp, ui: &mut Ui, installed: &std::collections::HashSet<String>) {
+    let p = kit::palette(ui.ctx());
+    ui.add(egui::Label::new(RichText::new("Search thousands of community models. Ollama downloads the one you pick.").color(p.muted)).wrap());
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let r = ui.add(egui::TextEdit::singleline(&mut app.hub.query).hint_text("Search, for example Muse Glimmer or Nemotron").desired_width(400.0));
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if ui.add_enabled(!app.hub.query.trim().is_empty() && !app.hub.busy, egui::Button::new("Search")).clicked() || enter {
+            app.hub_search();
+        }
+        if app.hub.busy {
+            ui.spinner();
+        }
+    });
+    if app.hub.query.trim().is_empty() && !app.hub.busy {
+        // An emptied search box brings the suggestions back.
+        app.hub.result = None;
+    }
+    let repos = match &app.hub.result {
+        None => {
+            if !app.hub.busy {
+                suggestions(app, ui, installed);
+            }
+            return;
+        }
+        Some(Err(e)) => {
+            ui.label(RichText::new(e).color(p.muted));
+            return;
+        }
+        Some(Ok(list)) if list.is_empty() => {
+            ui.label(RichText::new("Nothing found that Ollama can run. Try fewer words.").color(p.muted));
+            return;
+        }
+        Some(Ok(list)) => list.clone(),
+    };
+    ui.add_space(4.0);
+    let here = app.ollama_is_here();
+    for repo in repos {
+        let (owner, model) = repo.id.split_once('/').unwrap_or(("", &repo.id));
+        let sizes = app.hub.open.get(&repo.id).cloned();
+        ui.horizontal(|ui| {
+            ui.set_min_height(44.0);
+            ui.vertical(|ui| {
+                ui.set_width(400.0);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add(egui::Label::new(RichText::new(model.trim_end_matches("-GGUF")).strong()).truncate());
+                ui.label(RichText::new(format!("by {owner} · {} downloads", count(repo.downloads))).size(12.5).color(p.muted));
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let icon = if sizes.is_some() { icons::CARET_UP } else { icons::CARET_DOWN };
+                if ui.button(format!("Sizes  {icon}")).clicked() {
+                    app.hub_toggle(&repo.id);
+                }
+                if kit::icon_button_sized(ui, icons::ARROW_SQUARE_OUT, "Open its page in your browser", 15.0, true, None).clicked() {
+                    let _ = open::that_detached(format!("https://huggingface.co/{}", repo.id));
+                }
+            });
+        });
+        match sizes {
+            None => {}
+            Some(None) => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("Looking up sizes…").color(p.muted));
+                });
+            }
+            Some(Some(Err(e))) => {
+                ui.label(RichText::new(e).color(p.muted));
+            }
+            Some(Some(Ok(c))) => {
+                kit::card(ui).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                    if c.list.is_empty() {
+                        let why = if c.split { "This model is split into several files, which Ollama can't download yet." } else { "This page has no model files Ollama can use." };
+                        ui.add(egui::Label::new(RichText::new(why).color(p.muted)).wrap());
+                        return;
+                    }
+                    ui.label(RichText::new("Bigger sizes answer a little better and need more memory.").size(12.5).color(p.muted));
+                    let best = best_choice(app, &c.list, repo.mixture);
+                    let mut order: Vec<usize> = (0..c.list.len()).collect();
+                    // The suggested size first, then smallest to biggest.
+                    order.sort_by_key(|i| Some(*i) != best);
+                    for i in order {
+                        let choice = &c.list[i];
+                        let fit = here.then(|| app.machine.fit(choice.size, repo.mixture)).flatten();
+                        let installed = installed.contains(&choice.pull.to_lowercase());
+                        download_row(app, ui, Row { name: &choice.pull, title: &choice.label, blurb: "", size: Some(choice.size), fit, best: best == Some(i), installed });
+                    }
+                });
+                ui.add_space(6.0);
+            }
+        }
+    }
+}
+
+/// Popular models, shown until something is searched for.
+fn suggestions(app: &mut FleeceApp, ui: &mut Ui, installed: &std::collections::HashSet<String>) {
+    ui.add_space(8.0);
+    ui.label(kit::display("Popular on Hugging Face", 17.0));
+    let here = app.ollama_is_here();
+    let mut list: Vec<_> = SUGGESTED.iter().map(|s| (s, here.then(|| app.machine.fit(s.size, s.mixture)).flatten())).collect();
+    list.sort_by_key(|(_, fit)| *fit == Some(Fit::TooBig));
+    for (s, fit) in list {
+        let path = s.pull.trim_start_matches("hf.co/");
+        let (owner, model) = path.split_once('/').unwrap_or(("", path));
+        let title = model.split(':').next().unwrap_or(model).trim_end_matches("-GGUF");
+        let blurb = format!("{} By {owner}.", s.blurb);
+        download_row(app, ui, Row { name: s.pull, title, blurb: &blurb, size: Some(s.size), fit, best: false, installed: installed.contains(&s.pull.to_lowercase()) });
+    }
+}
+
+/// 3320324 → "3.3M".
+fn count(n: u64) -> String {
+    match n {
+        1_000_000.. => format!("{:.1}M", n as f64 / 1e6),
+        1_000.. => format!("{}K", n / 1000),
+        _ => n.to_string(),
+    }
 }
 
 fn models(app: &mut FleeceApp, ctx: &egui::Context) {
     let Some(coding) = app.dialogs.models else { return };
     let mut open = true;
     window("Get models").open(&mut open).show(ctx, |ui| {
-        ui.set_width(560.0);
+        ui.set_width(600.0);
         let p = kit::palette(ui.ctx());
-        egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.72).show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new("Models run on this computer, so the first download takes a few minutes. Bigger models answer better but need more memory.").color(p.muted)).wrap());
-            ui.add_space(10.0);
-            ui.label(kit::display(if coding { "Recommended for Code mode" } else { "Recommended" }, 17.0));
-            if coding {
-                ui.label(RichText::new("Coding models are listed first. They read and change code far more reliably.").color(p.muted));
-            }
-            let installed: std::collections::HashSet<String> = app.models.iter().flat_map(|m| [m.clone(), base_name(m).to_string()]).collect();
-            let mut list: Vec<_> = RECOMMENDED.to_vec();
-            if coding {
-                list.sort_by_key(|r| !CODING.contains(&r.0));
-            }
-            for (name, blurb, size) in list {
-                download_row(app, ui, name, blurb, size, installed.contains(name));
-            }
-            // Models typed by hand, while they download.
-            let extra: Vec<String> = app.downloads.keys().filter(|k| !RECOMMENDED.iter().any(|r| r.0 == k.as_str())).cloned().collect();
-            for name in extra {
-                download_row(app, ui, &name, "", "", false);
-            }
-            ui.add_space(12.0);
-            ui.label(kit::display("Any other model", 17.0));
-            ui.label(RichText::new("Type a name from ollama.com/library, such as phi3:mini.").color(p.muted));
-            ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut app.dialogs.custom_model).hint_text("Model name").desired_width(300.0));
-                let go = ui.add_enabled(!app.dialogs.custom_model.trim().is_empty(), egui::Button::new("Download")).clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                if go {
-                    let name = std::mem::take(&mut app.dialogs.custom_model);
-                    app.download(&name);
+        let tab = app.dialogs.models_tab;
+        ui.horizontal(|ui| {
+            let n = app.models.len();
+            let on_pc = if n > 0 { format!("On this computer ({n})") } else { "On this computer".to_string() };
+            for (t, label) in [(ModelsTab::Recommended, "Recommended".to_string()), (ModelsTab::Hub, "Hugging Face".into()), (ModelsTab::Installed, on_pc)] {
+                if ui.add(egui::Button::new(label).selected(tab == t).min_size(Vec2::new(120.0, 30.0))).clicked() {
+                    app.dialogs.models_tab = t;
                 }
-            });
-            ui.add_space(12.0);
-            ui.label(kit::display("On this computer", 17.0));
-            if let Some(e) = &app.models_error {
-                ui.label(RichText::new("Ollama is not running").strong());
-                ui.label(RichText::new(e).color(p.muted));
-            } else if app.models.is_empty() {
-                ui.label(RichText::new("No models yet").strong());
-                ui.label(RichText::new("Pick one above to get started.").color(p.muted));
+            }
+        });
+        ui.add_space(6.0);
+        let height = (ctx.content_rect().height() - 190.0).clamp(220.0, 640.0);
+        egui::ScrollArea::vertical().id_salt(("models", tab as u8)).max_height(height).min_scrolled_height(height).auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_max_width(ui.available_width() - 14.0);
+            let installed: std::collections::HashSet<String> = app.models.iter().flat_map(|m| [m.to_lowercase(), base_name(m).to_lowercase()]).collect();
+            let here = app.ollama_is_here();
+            if app.ollama.updating.is_some() && tab != ModelsTab::Installed {
+                ollama_row(app, ui);
+            }
+            // Downloads in progress stay at the top, wherever they were started.
+            let mut running: Vec<String> = app.downloads.keys().filter(|k| !RECOMMENDED.iter().any(|r| r.name == k.as_str())).cloned().collect();
+            running.sort();
+            if tab == ModelsTab::Hub && app.hub.result.is_none() {
+                running.retain(|k| !SUGGESTED.iter().any(|s| s.pull == k));
+            }
+            if !running.is_empty() {
+                ui.add_space(10.0);
+                ui.label(kit::display("Downloading", 17.0));
+                for name in running {
+                    download_row(app, ui, Row { name: &name, title: &display_name(&name), blurb: "", size: None, fit: None, best: false, installed: false });
+                }
             }
             let mut remove = None;
-            for m in &app.models {
-                ui.horizontal(|ui| {
-                    ui.set_min_height(36.0);
-                    ui.label(RichText::new(m).strong());
-                    ui.label(RichText::new(human(app.sizes.get(m).copied().unwrap_or(0))).color(p.muted));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if kit::icon_button_sized(ui, icons::TRASH, "Remove from this computer", 16.0, true, None).clicked() {
-                            remove = Some(m.clone());
+            match tab {
+                ModelsTab::Recommended => {
+                    let mut intro = "Models run on this computer, so the first download takes a few minutes. Bigger models answer better but need more memory.".to_string();
+                    if here && app.machine.ram > 0 {
+                        intro += &format!(" This computer has {}.", app.machine.describe());
+                    }
+                    ui.add(egui::Label::new(RichText::new(intro).color(p.muted)).wrap());
+                    ui.add_space(10.0);
+                    ui.label(kit::display(if coding { "Recommended for Code mode" } else { "Recommended" }, 17.0));
+                    if coding {
+                        ui.label(RichText::new("Coding models are listed first. They read and change code far more reliably.").color(p.muted));
+                    }
+                    let best = best_pick(app, coding);
+                    let fit = |app: &FleeceApp, r: &Pick| here.then(|| app.machine.fit(r.size, r.mixture)).flatten();
+                    let mut list: Vec<Pick> = RECOMMENDED.to_vec();
+                    list.sort_by_key(|r| (Some(r.name) != best, fit(app, r) == Some(Fit::TooBig), r.coding != coding));
+                    for r in list {
+                        let fit = fit(app, &r);
+                        download_row(app, ui, Row { name: r.name, title: r.name, blurb: r.blurb, size: Some(r.size), fit, best: best == Some(r.name), installed: installed.contains(r.name) });
+                    }
+                    ui.add_space(12.0);
+                    ui.label(kit::display("Any other model", 17.0));
+                    ui.label(RichText::new("Type a name from ollama.com/library, such as phi4-mini.").color(p.muted));
+                    ui.horizontal(|ui| {
+                        let r = ui.add(egui::TextEdit::singleline(&mut app.dialogs.custom_model).hint_text("Model name").desired_width(400.0));
+                        let go = ui.add_enabled(!app.dialogs.custom_model.trim().is_empty(), egui::Button::new("Download")).clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                        if go {
+                            let name = std::mem::take(&mut app.dialogs.custom_model);
+                            app.download(&name);
                         }
                     });
-                });
+                }
+                ModelsTab::Hub => hub(app, ui, &installed),
+                ModelsTab::Installed => {
+                    ollama_row(app, ui);
+                    if let Some(e) = &app.models_error {
+                        ui.label(RichText::new("Ollama is not running").strong());
+                        ui.label(RichText::new(e).color(p.muted));
+                    } else if app.models.is_empty() {
+                        ui.label(RichText::new("No models yet").strong());
+                        ui.label(RichText::new("Pick one under Recommended to get started.").color(p.muted));
+                    }
+                    for m in &app.models {
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(36.0);
+                            ui.label(RichText::new(display_name(m)).strong()).on_hover_text(m);
+                            ui.label(RichText::new(human(app.sizes.get(m).copied().unwrap_or(0))).color(p.muted));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if kit::icon_button_sized(ui, icons::TRASH, "Remove from this computer", 16.0, true, None).clicked() {
+                                    remove = Some(m.clone());
+                                }
+                            });
+                        });
+                    }
+                }
             }
             if let Some(m) = remove {
                 app.dialogs.remove_model = Some(m);
@@ -242,10 +480,86 @@ fn models(app: &mut FleeceApp, ctx: &egui::Context) {
     }
 }
 
+/// Ollama's version, and updating it.
+fn ollama_row(app: &mut FleeceApp, ui: &mut Ui) {
+    let p = kit::palette(ui.ctx());
+    if app.ollama.version.is_none() && app.ollama.updating.is_none() {
+        return;
+    }
+    let here = app.ollama_is_here();
+    kit::card(ui).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.set_min_height(32.0);
+            if let Some(status) = app.ollama.updating.clone() {
+                ui.spinner();
+                ui.label(RichText::new("Updating Ollama").strong());
+                ui.label(RichText::new(status).color(p.muted));
+                if updater::way() == updater::Way::Installer {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Cancel").clicked() {
+                            app.ollama.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    });
+                }
+                return;
+            }
+            let version = app.ollama.version.clone().unwrap_or_default();
+            ui.label(RichText::new(format!("Ollama {version}")).strong());
+            let newer = match &app.ollama.latest {
+                Some(Ok(l)) if updater::older(&version, l) => Some(l.clone()),
+                _ => None,
+            };
+            let note = match &app.ollama.latest {
+                Some(Ok(l)) if newer.is_some() => format!("{l} is available"),
+                Some(Ok(_)) => "Up to date".into(),
+                Some(Err(e)) => e.clone(),
+                None if !here => "On another computer. Update it there.".into(),
+                None => "Newer models may need a newer version.".into(),
+            };
+            ui.label(RichText::new(note).size(12.5).color(p.muted));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if app.ollama.checking {
+                    ui.spinner();
+                } else if newer.is_some() && here {
+                    if kit::suggested_button(ui, "Update").clicked() {
+                        app.dialogs.update_ollama = Some(AskUpdate { model: None, text: format!("You have {version}. The newest is {}.", newer.unwrap()) });
+                    }
+                } else if here && ui.button("Check for updates").clicked() {
+                    app.check_ollama();
+                }
+            });
+        });
+    });
+    ui.add_space(8.0);
+}
+
+fn update_ollama(app: &mut FleeceApp, ctx: &egui::Context) {
+    let Some(ask) = &app.dialogs.update_ollama else { return };
+    let how = match updater::way() {
+        updater::Way::Script => "Fleece can update it with Ollama's own installer. Your system will ask for your password, and the download is about 2 GB.",
+        updater::Way::Installer => "Fleece can download Ollama's own installer and open it for you. The download can be up to about 2 GB.",
+        updater::Way::Page => "Ollama wasn't installed with its own installer here, so update it the way you installed it, or see its download page.",
+    };
+    // Ollama's message already says where to get it by hand; here there's a button for that.
+    let text = ask.text.replace(" Update Ollama from ollama.com/download, then try again.", "");
+    let after = if ask.model.is_some() && updater::way() != updater::Way::Page { " The model starts downloading afterwards." } else { "" };
+    let body = format!("{text}\n\n{how}{after} Your models and chats stay as they are.");
+    let main = if updater::way() == updater::Way::Page { "Open the page" } else { "Update Ollama" };
+    match modal(ctx, "update-ollama", "Update Ollama?", &body, &[("Not now", false), (main, true)]) {
+        Some(1) => {
+            let ask = app.dialogs.update_ollama.take().unwrap();
+            app.update_ollama(ask.model);
+        }
+        Some(_) => app.dialogs.update_ollama = None,
+        None => {}
+    }
+}
+
 fn remove_model(app: &mut FleeceApp, ctx: &egui::Context) {
     let Some(name) = app.dialogs.remove_model.clone() else { return };
-    let body = format!("{name} will be deleted from this computer, freeing {}. You can download it again later.", human(app.sizes.get(&name).copied().unwrap_or(0)));
-    match modal(ctx, "remove-model", &format!("Remove {name}?"), &body, &[("Cancel", false), ("Remove", true)]) {
+    let shown = display_name(&name);
+    let body = format!("{shown} will be deleted from this computer, freeing {}. You can download it again later.", human(app.sizes.get(&name).copied().unwrap_or(0)));
+    match modal(ctx, "remove-model", &format!("Remove {shown}?"), &body, &[("Cancel", false), ("Remove", true)]) {
         Some(1) => {
             app.remove_model(&name);
             app.dialogs.remove_model = None;

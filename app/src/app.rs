@@ -7,9 +7,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use fleece_core::hub::{self, Choices, Repo, display_name};
+use fleece_core::machine::Machine;
 use fleece_core::ollama::ModelDetails;
 use fleece_core::store::NEW_CHAT;
 use fleece_core::{Chat, ChatStore, ChatSummary, Client, Config, Message, ModelInfo, Paths};
+use fleece_core::updater;
 use serde_json::{Value, json};
 
 use crate::code::CodeWs;
@@ -18,6 +21,7 @@ use crate::code::CodeWs;
 pub enum Mode {
     Chat,
     Code,
+    Images,
 }
 
 /// Where a streamed answer goes.
@@ -34,6 +38,54 @@ pub enum Msg {
     Pull { name: String, status: String, done: Option<u64>, total: Option<u64> },
     PullDone { name: String, error: Option<String>, cancelled: bool },
     Removed(Option<String>),
+    Version(Option<String>),
+    Latest(Result<String, String>),
+    /// A line about the running Ollama update.
+    Updating(String),
+    Updated(Result<(), String>),
+    /// What a Hugging Face search found.
+    Found { token: u64, result: Result<Vec<Repo>, String> },
+    /// The sizes one of those models comes in.
+    Sizes { id: String, result: Result<Choices, String> },
+}
+
+/// The parts of the Get models window.
+#[derive(Default, Clone, Copy, PartialEq)]
+pub enum ModelsTab {
+    #[default]
+    Recommended,
+    Hub,
+    Installed,
+}
+
+/// Ollama itself: its version, and updating it.
+#[derive(Default)]
+pub struct OllamaState {
+    pub version: Option<String>,
+    pub latest: Option<Result<String, String>>,
+    pub checking: bool,
+    /// What the update is doing, while it runs.
+    pub updating: Option<String>,
+    pub cancel: Arc<AtomicBool>,
+    /// The download that needed the update: it starts again afterwards.
+    retry: Option<String>,
+}
+
+/// "This model needs a newer Ollama."
+pub struct AskUpdate {
+    pub model: Option<String>,
+    pub text: String,
+}
+
+/// The Hugging Face search in Get models.
+#[derive(Default)]
+pub struct HubSearch {
+    pub query: String,
+    pub busy: bool,
+    pub result: Option<Result<Vec<Repo>, String>>,
+    /// Models whose sizes are showing: None while they load.
+    pub open: HashMap<String, Option<Result<Choices, String>>>,
+    token: u64,
 }
 
 pub struct Download {
@@ -72,6 +124,8 @@ pub struct Dialogs {
     pub remove_model: Option<String>,
     pub host_edit: String,
     pub custom_model: String,
+    pub models_tab: ModelsTab,
+    pub update_ollama: Option<AskUpdate>,
 }
 
 pub struct FleeceApp {
@@ -105,9 +159,14 @@ pub struct FleeceApp {
     pub answer_error: Option<(usize, String)>,
     first_prompt: Option<String>,
 
+    pub machine: Machine,
+    pub hub: HubSearch,
+    pub ollama: OllamaState,
     pub downloads: HashMap<String, Download>,
     pub dialogs: Dialogs,
     pub toast: Option<(String, Instant)>,
+    /// The Images tab, made the first time it is opened.
+    pub images: Option<Box<images_ui::App>>,
     pub code: Option<CodeWs>,
     pub md: crate::markdown::Cache,
     /// When a copy button was pressed (for its check mark).
@@ -157,9 +216,13 @@ impl FleeceApp {
             generation: 0,
             answer_error: None,
             first_prompt: args.send,
+            machine: Machine::detect(cc.gl.as_deref().and_then(graphics_memory)),
+            hub: HubSearch::default(),
+            ollama: OllamaState::default(),
             downloads: HashMap::new(),
             dialogs,
             toast: None,
+            images: None,
             code: None,
             md: Default::default(),
             copied: None,
@@ -169,8 +232,10 @@ impl FleeceApp {
             follower,
         };
         app.refresh_models();
-        if app.config.mode == "code" {
-            app.set_mode(Mode::Code);
+        match app.config.mode.as_str() {
+            "code" => app.set_mode(Mode::Code),
+            "images" => app.set_mode(Mode::Images),
+            _ => {}
         }
         app.save_config();
         app
@@ -206,6 +271,12 @@ impl FleeceApp {
             ctx.set_global_style(style);
             self.look = Some(look);
         }
+        if let Some(images) = &mut self.images {
+            // The chat model is unloaded when a picture needs the graphics card.
+            let local = self.config.host.contains("127.0.0.1") || self.config.host.contains("localhost");
+            images.host_model = Some(self.config.model.clone()).filter(|m| local && !m.is_empty() && self.live.is_none());
+            images.frame_start(ctx, self.mode == Mode::Images);
+        }
         while let Ok(msg) = self.rx.try_recv() {
             self.handle(msg);
         }
@@ -228,7 +299,7 @@ impl FleeceApp {
     }
 
     pub fn frame_end(&mut self, ctx: &egui::Context) {
-        if self.live.is_some() || !self.downloads.is_empty() || self.code.as_ref().is_some_and(|c| c.busy()) {
+        if self.live.is_some() || self.ollama.updating.is_some() || !self.downloads.is_empty() || self.code.as_ref().is_some_and(|c| c.busy()) {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         if let Some((_, until)) = &self.toast {
@@ -237,6 +308,9 @@ impl FleeceApp {
     }
 
     pub fn on_exit(&mut self) {
+        if let Some(images) = &mut self.images {
+            images.on_exit();
+        }
         if let Some(code) = &mut self.code {
             code.shutdown();
         }
@@ -284,6 +358,7 @@ impl FleeceApp {
                 }
             }
             Msg::Done { target: Target::Code, token, stats, error } => {
+                let error = self.explain(error);
                 if let Some(code) = &mut self.code {
                     code.ai.done(token, stats, error);
                 }
@@ -298,9 +373,16 @@ impl FleeceApp {
             Msg::PullDone { name, error, cancelled } => {
                 self.downloads.remove(&name);
                 match error {
-                    Some(e) if !cancelled => self.toast(e),
+                    Some(e) if !cancelled && updater::needed(&e).is_some() && self.ollama_is_here() => {
+                        self.dialogs.update_ollama = Some(AskUpdate { model: Some(name.clone()), text: fleece_core::ollama::plain_pull_error(&e) });
+                    }
+                    Some(e) if !cancelled => {
+                        self.toast(fleece_core::ollama::plain_pull_error(&e));
+                        // Longer than usual: it says what to do.
+                        self.toast.as_mut().unwrap().1 = Instant::now() + Duration::from_secs(9);
+                    }
                     None if !cancelled => {
-                        self.toast(format!("{name} is ready"));
+                        self.toast(format!("{} is ready", display_name(&name)));
                         if self.config.model.is_empty() {
                             self.config.model = name.clone();
                             self.save_config();
@@ -308,6 +390,45 @@ impl FleeceApp {
                     }
                     _ => {}
                 }
+                self.refresh_models();
+            }
+            Msg::Found { token, result } => {
+                if token == self.hub.token {
+                    self.hub.busy = false;
+                    self.hub.result = Some(result);
+                }
+            }
+            Msg::Sizes { id, result } => {
+                if let Some(slot) = self.hub.open.get_mut(&id) {
+                    *slot = Some(result);
+                }
+            }
+            Msg::Version(v) => self.ollama.version = v,
+            Msg::Latest(r) => {
+                self.ollama.checking = false;
+                self.ollama.latest = Some(r);
+            }
+            Msg::Updating(s) => {
+                if let Some(u) = &mut self.ollama.updating {
+                    *u = s;
+                }
+            }
+            Msg::Updated(result) => {
+                self.ollama.updating = None;
+                let retry = self.ollama.retry.take();
+                match result {
+                    Ok(()) => {
+                        self.toast("Ollama is up to date");
+                        if let Some(name) = retry {
+                            self.download(&name);
+                        }
+                    }
+                    Err(e) => {
+                        self.toast(e);
+                        self.toast.as_mut().unwrap().1 = Instant::now() + Duration::from_secs(9);
+                    }
+                }
+                self.caps.lock().unwrap().clear();
                 self.refresh_models();
             }
             Msg::Removed(error) => {
@@ -324,6 +445,7 @@ impl FleeceApp {
     pub fn refresh_models(&mut self) {
         let (client, tx, ctx) = (self.client(), self.tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
+            let _ = tx.send(Msg::Version(client.version().ok().filter(|v| !v.is_empty())));
             let _ = tx.send(Msg::Models(client.models().map_err(|e| e.0)));
             ctx.request_repaint();
         });
@@ -368,6 +490,10 @@ impl FleeceApp {
 
     pub fn download(&mut self, name: &str) {
         let name = name.trim().to_string();
+        if self.ollama.updating.is_some() {
+            self.toast("Ollama is updating. Try again when it's done.");
+            return;
+        }
         if name.is_empty() || self.downloads.contains_key(&name) {
             return;
         }
@@ -385,6 +511,111 @@ impl FleeceApp {
             });
             let cancelled = cancel.load(Ordering::Relaxed);
             let _ = tx.send(Msg::PullDone { name, error: result.err().map(|e| e.0), cancelled });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Is Ollama on this computer? Only then do the "runs well" labels mean anything.
+    pub fn ollama_is_here(&self) -> bool {
+        let host = self.client().host;
+        let host = host.split("://").nth(1).unwrap_or("");
+        ["127.", "localhost", "[::1]", "0.0.0.0"].iter().any(|h| host.starts_with(h))
+    }
+
+    /// Looks up the newest Ollama. Only when asked: Fleece doesn't go online by itself.
+    pub fn check_ollama(&mut self) {
+        self.ollama.checking = true;
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Latest(updater::latest()));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Why Ollama can't be updated this moment, if it can't.
+    pub fn update_blocked(&self) -> Option<&'static str> {
+        if !self.downloads.is_empty() {
+            return Some("Wait for the model downloads to finish first.");
+        }
+        let answering = self.live.is_some() || self.code.as_ref().is_some_and(|c| c.ai.streaming());
+        answering.then_some("Wait for the answer to finish first.")
+    }
+
+    /// Updates Ollama, then starts the download that needed it.
+    pub fn update_ollama(&mut self, retry: Option<String>) {
+        if self.ollama.updating.is_some() {
+            return;
+        }
+        if updater::way() == updater::Way::Page {
+            let _ = open::that_detached(updater::PAGE);
+            return;
+        }
+        if let Some(why) = self.update_blocked() {
+            self.toast(why);
+            return;
+        }
+        self.ollama.updating = Some("Starting…".into());
+        self.ollama.retry = retry;
+        self.ollama.cancel = Default::default();
+        let before = self.ollama.version.clone().unwrap_or_default();
+        let (client, cancel, tx, ctx) = (self.client(), self.ollama.cancel.clone(), self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let say = |s: &str| {
+                let _ = tx.send(Msg::Updating(s.to_string()));
+                ctx.request_repaint();
+            };
+            let mut result = updater::update(&cancel, say);
+            if result.is_ok() {
+                // On Windows and Mac the person still clicks through the installer.
+                let by_hand = updater::way() == updater::Way::Installer;
+                say(if by_hand { "Finish the steps in Ollama's installer…" } else { "Starting Ollama…" });
+                let until = Instant::now() + Duration::from_secs(if by_hand { 900 } else { 60 });
+                loop {
+                    // The script may install the version that was already there: running is enough.
+                    match client.version() {
+                        Ok(v) if !v.is_empty() && (!by_hand || updater::older(&before, &v)) => break,
+                        _ if cancel.load(Ordering::Relaxed) => {
+                            result = Err("Fleece stopped waiting for the update.".into());
+                            break;
+                        }
+                        _ if Instant::now() > until => {
+                            result = Err("Ollama hasn't started again yet. Start it, then try the model again.".into());
+                            break;
+                        }
+                        _ => std::thread::sleep(Duration::from_secs(1)),
+                    }
+                }
+            }
+            let _ = tx.send(Msg::Updated(result));
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn hub_search(&mut self) {
+        let query = self.hub.query.trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        self.hub.token += 1;
+        self.hub.busy = true;
+        self.hub.open.clear();
+        let (token, tx, ctx) = (self.hub.token, self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Found { token, result: hub::search(&query) });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Shows or hides the sizes of a model that was found.
+    pub fn hub_toggle(&mut self, id: &str) {
+        if self.hub.open.remove(id).is_some() {
+            return;
+        }
+        self.hub.open.insert(id.to_string(), None);
+        let (id, tx, ctx) = (id.to_string(), self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let result = hub::choices(&id);
+            let _ = tx.send(Msg::Sizes { id, result });
             ctx.request_repaint();
         });
     }
@@ -560,11 +791,30 @@ impl FleeceApp {
         });
     }
 
+    /// A model that is newer than this Ollama: offer the update. Gives back the error to show.
+    fn explain(&mut self, error: Option<String>) -> Option<String> {
+        let e = error?;
+        if !fleece_core::ollama::too_new(&e) {
+            return Some(e);
+        }
+        let have = self.ollama.version.clone().unwrap_or_default();
+        let newest = matches!(&self.ollama.latest, Some(Ok(l)) if !updater::older(&have, l));
+        if newest {
+            return Some("Ollama can't run this model yet, even in its newest version. Try another model.".into());
+        }
+        let text = format!("This model is probably newer than your Ollama ({have}), which couldn't start it.");
+        if self.ollama_is_here() {
+            self.dialogs.update_ollama = Some(AskUpdate { model: None, text: text.clone() });
+        }
+        Some(text)
+    }
+
     fn answer_done(&mut self, token: u64, stats: Option<String>, error: Option<String>) {
         if !self.live.as_ref().is_some_and(|l| l.token == token) {
             return;
         }
         self.live = None;
+        let error = self.explain(error);
         let empty = self.chat.messages.last().is_none_or(|m| m.content.is_empty());
         if empty {
             // Keep the history clean: a failed or stopped answer is not part of the conversation.
@@ -593,8 +843,15 @@ impl FleeceApp {
             ws.ai.models_changed(&self.models, &self.config);
             self.code = Some(ws);
         }
+        if mode == Mode::Images && self.images.is_none() {
+            self.images = Some(Box::new(images_ui::App::new(self.ctx.clone())));
+        }
         self.mode = mode;
-        let name = if mode == Mode::Code { "code" } else { "chat" };
+        let name = match mode {
+            Mode::Chat => "chat",
+            Mode::Code => "code",
+            Mode::Images => "images",
+        };
         if self.config.mode != name {
             self.config.mode = name.into();
             self.save_config();
@@ -635,4 +892,15 @@ fn crisp_text(ctx: &egui::Context) {
     o.subpixel_binning = false;
     o.font_hinting = true;
     ctx.set_global_style(style);
+}
+
+/// The graphics card's memory, when its OpenGL driver says (NVIDIA everywhere, all on Linux).
+fn graphics_memory(gl: &eframe::glow::Context) -> Option<u64> {
+    use eframe::glow::HasContext;
+    const DEDICATED_KB: u32 = 0x9047;
+    if !gl.supported_extensions().contains("GL_NVX_gpu_memory_info") {
+        return None;
+    }
+    let kb = unsafe { gl.get_parameter_i32(DEDICATED_KB) };
+    (kb > 0).then_some(kb as u64 * 1024)
 }

@@ -15,6 +15,9 @@ pub use egui_phosphor::regular as icons;
 /// The shared theme (copied from sedge-design/rust/shared.rs).
 pub mod shared;
 
+mod ring;
+pub use ring::progress_ring;
+
 // ---- palettes --------------------------------------------------------------------------------
 
 #[derive(Deserialize)]

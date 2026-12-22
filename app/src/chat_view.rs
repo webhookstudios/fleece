@@ -2,6 +2,7 @@
 //! Also the pieces both modes share: the Chat/Code switch, the main menu, the banner and toasts.
 
 use egui::{Align, Color32, CornerRadius, FontId, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use fleece_core::hub::display_name;
 use sedge_kit::{self as kit, icons};
 
 use crate::app::{FleeceApp, Mode};
@@ -51,7 +52,7 @@ pub fn window(app: &mut FleeceApp, ui: &mut Ui) {
 /// the main menu). `extra` draws right-to-left, before the menu.
 pub fn header_end(app: &mut FleeceApp, ui: &mut Ui, extra: impl FnOnce(&mut FleeceApp, &mut Ui)) {
     let rect = ui.max_rect();
-    let center = egui::Rect::from_center_size(rect.center(), Vec2::new(190.0, 34.0));
+    let center = egui::Rect::from_center_size(rect.center(), Vec2::new(264.0, 34.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(center), |ui| mode_switch(app, ui));
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let menu = kit::icon_button(ui, icons::LIST, "Main menu");
@@ -64,9 +65,9 @@ fn mode_switch(app: &mut FleeceApp, ui: &mut Ui) {
     let p = kit::palette(ui.ctx());
     let rect = ui.max_rect();
     ui.painter().rect_filled(rect, CornerRadius::same(10), kit::mix(p.view_bg, p.fg, if p.dark { 0.08 } else { 0.07 }));
-    let half = rect.width() / 2.0;
-    for (i, (mode, label, tip)) in [(Mode::Chat, "Chat", "Chat with a model"), (Mode::Code, "Code", "Edit and run code with the assistant beside you")].into_iter().enumerate() {
-        let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * half, 0.0), Vec2::new(half, rect.height())).shrink(3.0);
+    let third = rect.width() / 3.0;
+    for (i, (mode, label, tip)) in [(Mode::Chat, "Chat", "Chat with a model"), (Mode::Code, "Code", "Edit and run code with the assistant beside you"), (Mode::Images, "Images", "Make pictures from words on this computer")].into_iter().enumerate() {
+        let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * third, 0.0), Vec2::new(third, rect.height())).shrink(3.0);
         let resp = ui.interact(r, ui.scope_id().with(label), Sense::click()).on_hover_text(tip);
         let on = app.mode == mode;
         if on {
@@ -89,7 +90,14 @@ fn main_menu(app: &mut FleeceApp, button: &egui::Response) {
             app.save_config();
         }
         ui.separator();
-        if app.mode == Mode::Chat {
+        if app.mode == Mode::Images {
+            if ui.button(format!("{}  Image models and settings", icons::IMAGE)).clicked() {
+                if let Some(images) = &mut app.images {
+                    images.settings = true;
+                }
+                ui.close();
+            }
+        } else if app.mode == Mode::Chat {
             if ui.button(format!("{}  New chat", icons::PLUS)).clicked() {
                 app.new_chat();
                 ui.close();
@@ -463,7 +471,7 @@ fn composer(app: &mut FleeceApp, ui: &mut Ui, rows: usize) {
 fn model_picker(app: &mut FleeceApp, ui: &mut Ui) {
     let current = app.current_model();
     let enabled = app.live.is_none() && !app.models.is_empty();
-    let label = if current.is_empty() { "No models".to_string() } else { current.clone() };
+    let label = if current.is_empty() { "No models".to_string() } else { display_name(&current) };
     ui.add_enabled_ui(enabled, |ui| {
         let r = egui::ComboBox::from_id_salt("model-pick")
             .selected_text(RichText::new(label).strong())
@@ -471,7 +479,7 @@ fn model_picker(app: &mut FleeceApp, ui: &mut Ui) {
             .show_ui(ui, |ui| {
                 let mut pick = None;
                 for m in &app.models {
-                    if ui.selectable_label(*m == current, m).clicked() {
+                    if ui.selectable_label(*m == current, display_name(m)).clicked() {
                         pick = Some(m.clone());
                     }
                 }

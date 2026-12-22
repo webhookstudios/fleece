@@ -9,6 +9,7 @@ mod code;
 mod code_view;
 mod dialogs;
 mod editor;
+mod images_view;
 mod markdown;
 mod policies;
 mod shots;
@@ -83,8 +84,12 @@ impl eframe::App for Shell {
         match self.0.mode {
             app::Mode::Chat => chat_view::window(&mut self.0, ui),
             app::Mode::Code => code_view::window(&mut self.0, ui),
+            app::Mode::Images => images_view::window(&mut self.0, ui),
         }
         dialogs::show(&mut self.0, &ctx);
+        if let Some(images) = &mut self.0.images {
+            images_ui::dialogs(images, &ctx);
+        }
         let a = &mut self.0;
         if sedge_kit::shared::overlays(&ctx, &mut a.follower, &mut a.config.theme, &mut a.config.scheme, &mut a.config.accent).changed {
             a.save_config();

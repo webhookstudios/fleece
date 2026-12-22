@@ -10,6 +10,13 @@
 //!   open:<file>        open a file (relative to the project) in Code mode
 //!   save | run         save the open file / press Run
 //!   models | settings | policies | about | quickopen | find:<text> | close  dialogs
+//!   checkollama | updateollama  look for a newer Ollama / update it and wait
+//!   tab:<recommended|hub|installed>  a part of Get models
+//!   hub:<text>         search Hugging Face and wait
+//!   sizes:<owner/model>  show a found model's sizes and wait
+//!   model:<name>       pick the chat's model
+//!   startpull:<name> | stoppull  start a download without waiting / cancel them all
+//!   pull:<name> | remove:<name>  download a model and wait / remove it
 //!   theme:<id> | scheme:<light|dark>
 //!   dump               print the open file and the chat to stdout
 
@@ -109,8 +116,126 @@ impl Shots {
                 }
                 return;
             }
+            "hub" | "sizes" | "pull" => {
+                if first {
+                    match cmd {
+                        "hub" => {
+                            app.hub.query = arg.into();
+                            app.hub_search();
+                        }
+                        "sizes" => app.hub_toggle(arg),
+                        _ => app.download(arg),
+                    }
+                    return;
+                }
+                let busy = match cmd {
+                    "hub" => app.hub.busy,
+                    "sizes" => app.hub.open.get(arg).is_some_and(|s| s.is_none()),
+                    _ => app.downloads.contains_key(arg),
+                };
+                if busy {
+                    return;
+                }
+                if let Some((t, _)) = &app.toast {
+                    println!("{cmd}: {t}");
+                }
+            }
+            "tab" => {
+                app.dialogs.models_tab = match arg {
+                    "hub" => crate::app::ModelsTab::Hub,
+                    "installed" => crate::app::ModelsTab::Installed,
+                    _ => crate::app::ModelsTab::Recommended,
+                }
+            }
+            "checkollama" => {
+                if first {
+                    app.check_ollama();
+                }
+                if app.ollama.checking {
+                    return;
+                }
+            }
+            "updateollama" => {
+                if first {
+                    let ask = app.dialogs.update_ollama.take();
+                    app.update_ollama(ask.and_then(|a| a.model));
+                }
+                if let Some(s) = &app.ollama.updating {
+                    println!("update: {s}");
+                    return;
+                }
+                println!("update ended: {:?}, downloads {:?}", app.toast.as_ref().map(|t| &t.0), app.downloads.keys());
+            }
+            "startpull" => app.download(arg),
+            "stoppull" => {
+                for d in app.downloads.values() {
+                    d.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            "remove" => app.remove_model(arg),
+            "model" => app.pick_model(arg),
             "chat" => app.set_mode(Mode::Chat),
             "code" => app.set_mode(Mode::Code),
+            "images" => {
+                app.set_mode(Mode::Images);
+                if let Some(images) = &mut app.images {
+                    images.settings = arg == "settings";
+                    match arg {
+                        "agree" => images.accept(),
+                        "batch" => images.tab = images_ui::Tab::Batch,
+                        "create" => images.tab = images_ui::Tab::Create,
+                        // Start and stop the Quick start download and the list writer's model.
+                        "quick" => images.start_download(images_ui::packs().iter().filter(|p| p.recommended).map(|p| p.id).collect()),
+                        "pull" => images.pull_model(),
+                        "stop" => {
+                            if let Some(d) = &images.download {
+                                d.progress.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                            if let Some(p) = &images.batch.pull {
+                                p.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // "picture:words" makes one and waits for it; "ref:", "use:" and "similar:" set up a
+            // picture to start from; "savepic:path" saves the newest.
+            "picture" => {
+                let Some(images) = &mut app.images else { return };
+                if first {
+                    images.config.prompt = arg.into();
+                    images.generate();
+                    return;
+                }
+                if images.running.is_none() || el > Duration::from_secs(600) {
+                    if let Some(why) = &images.error {
+                        eprintln!("picture: {why}");
+                    }
+                    self.next();
+                }
+                return;
+            }
+            "ref" | "use" | "similar" | "savepic" => {
+                if let Some(images) = &mut app.images {
+                    match cmd {
+                        "ref" => images.reference = Some(arg.into()),
+                        "similar" => images.similarity = arg.parse().unwrap_or(40.0),
+                        "use" => {
+                            images.reference_use = match arg {
+                                "style" => images_ui::Use::Style,
+                                "face" => images_ui::Use::Face,
+                                _ => images_ui::Use::Layout,
+                            }
+                        }
+                        _ => {
+                            if let Some(p) = images.history.items.first() {
+                                let _ = std::fs::write(arg, p.png.as_slice());
+                            }
+                        }
+                    }
+                }
+            }
             "open" => {
                 app.set_mode(Mode::Code);
                 if let Some(root) = app.code().project.clone() {

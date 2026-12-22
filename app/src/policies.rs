@@ -4,7 +4,7 @@
 use egui::{RichText, Ui, Vec2};
 use sedge_kit as kit;
 
-pub const UPDATED: &str = "December 10, 2026";
+pub const UPDATED: &str = "December 22, 2026";
 const SITE: &str = "https://webhookstudioapps.netlify.app";
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -32,6 +32,7 @@ const PRIVACY: &[Section] = &[
             "• Your chats, one file each, in Fleece's data folder (chats).",
             "• Your settings, recent projects and Run settings (config.json in Fleece's settings folder).",
             "• Files you save in Code mode, where you choose to save them.",
+            "• In Images: the models and image engine you download, and your settings. Descriptions and pictures are kept only while Fleece is open, unless you save a picture.",
             "You can delete any of these at any time. Removing Fleece does not delete them on its own.",
         ],
     },
@@ -39,8 +40,11 @@ const PRIVACY: &[Section] = &[
         heading: "Who Fleece talks to, and why",
         body: &[
             "• Ollama, at the address in Settings (on this computer by default, 127.0.0.1:11434). Your messages, and in Code mode the open file or the lines you selected, go to Ollama so a model can answer. If you change the address to another computer, they go there instead.",
-            "• When you download a model, Ollama fetches it from its own model library. Fleece only asks Ollama to do it.",
+            "• When you download a model, Ollama fetches it from its own model library, or from Hugging Face if you found it there. Fleece only asks Ollama to do it.",
+            "• Hugging Face (huggingface.co), only when you search it or open a model's sizes in Get models. It receives the words you searched for and, as any website does, your internet address. Your chats and files are never sent.",
+            "• GitHub (github.com), only when you press Check for updates, to see the newest version of Ollama, and ollama.com when you update Ollama from Fleece. Fleece runs Ollama's own installer and never updates it without asking.",
             "• The live preview in Code mode is served on 127.0.0.1 only, so other computers can't see it. It opens in your own web browser.",
+            "• In Images, only when you download: GitHub for the image engine and Hugging Face for the models. Descriptions and pictures are made on this computer and never sent.",
             "• Links you click in an answer open in your web browser.",
             "Fleece itself sends nothing anywhere else.",
         ],
@@ -92,6 +96,13 @@ const CREDITS: &[Section] = &[
         ],
     },
     Section {
+        heading: "Images",
+        body: &[
+            "• stable-diffusion.cpp by leejet and others (MIT): the image engine, downloaded when you set Images up.",
+            "• The image models are downloaded from their authors on Hugging Face, each under its own license, shown in Images settings.",
+        ],
+    },
+    Section {
         heading: "Open-source libraries",
         body: &[
             "Fleece is built with these projects, among others. Thank you to everyone who works on them.",
@@ -102,7 +113,7 @@ const CREDITS: &[Section] = &[
             "• ureq (MIT or Apache-2.0), rustls (Apache-2.0, ISC or MIT): connections.",
             "• rfd (MIT): the system's file and folder pickers.",
             "• trash (MIT): moving files to the trash.",
-            "• regex, serde, chrono, open and dirs (MIT or Apache-2.0).",
+            "• regex, serde, chrono, open, dirs and sysinfo (MIT or Apache-2.0).",
             "The full license texts ship with Fleece's source code.",
         ],
     },

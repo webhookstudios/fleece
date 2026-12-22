@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 sedge-kit = { path = "../crates/sedge-kit" }
 fleece-core = { path = "../crates/fleece-core" }
+images-ui = { path = "../crates/images-ui" }
 egui.workspace = true
 eframe.workspace = true
 egui_extras.workspace = true

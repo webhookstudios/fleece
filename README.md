@@ -2,7 +2,7 @@
 
 *Part of the Sedge family of webhookstudios apps.*
 
-A chat window and a small AI coding workspace for your local [Ollama](https://ollama.com) models, for **Linux, Windows and Mac**. Pick a model, type, and get streamed answers, with no terminal needed. Switch to **Code** to edit a project with an assistant that suggests changes you review and apply.
+Chat, code and make pictures with AI on your own computer, using your local [Ollama](https://ollama.com) models for chat and code, for **Linux, Windows and Mac**. Pick a model, type, and get streamed answers, with no terminal needed. Switch to **Code** to edit a project with an assistant that suggests changes you review and apply.
 
 Fleece 2.0 is a rewrite in Rust. It is one small program with everything built in, so there is nothing else to install apart from Ollama. Chats and settings from Fleece 1.x carry over.
 
@@ -14,7 +14,9 @@ Fleece 2.0 is a rewrite in Rust. It is one small program with everything built i
 
 - Streamed answers with formatted text, lists, tables and highlighted code blocks with Copy and **Open in Code mode** buttons.
 - **Switch models** from the box where you type.
-- **Download models** without the terminal: a recommended list with progress bars, or any name from the Ollama library. Remove models you no longer use.
+- **Download models** without the terminal, from small ones to 120B. Each shows whether it runs fast, well, slowly or not at all on your computer.
+- **Search Hugging Face** for community models and pick a size. Ollama does the downloading, so models split into several files aren't available yet.
+- **Update Ollama** from Fleece when a model needs a newer version. Fleece uses Ollama's own installer and asks first.
 - **Thinking models** show their reasoning above the answer, folded away once the answer starts.
 - Chats are kept in a sidebar, grouped by day and searchable. They are plain files on your computer.
 - **Settings:** creativity, memory length, instructions for every chat, and the Ollama address.
@@ -37,6 +39,17 @@ Fleece 2.0 is a rewrite in Rust. It is one small program with everything built i
 ### Which model to use for code
 
 Small general chat models can write code that looks right but doesn't run, and they often ignore the change format. The first time you use one in Code mode, Fleece explains this once and offers a coding model such as `qwen2.5-coder`. Choose **Use it anyway** and it won't ask again for that model.
+
+## Images
+
+Type a description and get a picture, made on your own graphics card.
+
+- The first visit sets it up: agree to the model license, then **Quick start** (RealVisXL V5.0 plus face and style matching, about 11 GB) or choose what to download. Nothing is downloaded until you ask.
+- **Create** one to four pictures, or **Batch**: a model in Ollama writes a list of descriptions you can edit, then makes them all.
+- **Start from a picture** to keep its layout, its style or a face.
+- Needs a graphics card with Vulkan (8 GB or more); on Linux, Ubuntu 24.04 or newer.
+
+**Private by design.** Pictures and the words for them are held in memory only. A picture is written to disk only when you save it, and saved files carry no description or settings. Nothing you type or make is sent anywhere, and Ollama's cloud models are never offered here.
 
 ## Download
 
@@ -64,9 +77,10 @@ From a terminal, `fleece --send "your question"` opens a new chat and sends it, 
 |---|---|---|---|
 | Chats | `~/.local/share/fleece/chats/` | `%APPDATA%\Fleece\chats\` | `~/Library/Application Support/Fleece/chats/` |
 | Settings, recent projects, Run settings | `~/.config/fleece/config.json` | `%APPDATA%\Fleece\config.json` | `~/Library/Application Support/Fleece/config.json` |
-| Models | Wherever Ollama keeps them | | |
+| Chat and code models | Wherever Ollama keeps them | | |
+| Image engine, models and settings | `~/.local/share/fleece/images/`, `~/.config/fleece/images/` | `%LOCALAPPDATA%\Fleece\images\` | `~/Library/Application Support/Fleece/images/` |
 
-Fleece only talks to the Ollama address in Settings, `http://127.0.0.1:11434` by default. The live preview is served on `127.0.0.1` only, so other computers can't see it. Nothing is sent anywhere else. The **Policies** link at the bottom left has the details.
+Your chats go only to the Ollama address in Settings, `http://127.0.0.1:11434` by default. The live preview is served on `127.0.0.1` only, so other computers can't see it. Fleece goes online itself only when you search Hugging Face, look up a model's sizes, or check for or install an Ollama update. Your chats and files are never sent. The **Policies** link at the bottom left has the details.
 
 ## Building
 
@@ -84,7 +98,7 @@ cargo run --release
 
 | Folder | What's in it |
 |---|---|
-| `crates/fleece-core` | No window: the Ollama client, chats and settings, how changes are found and placed, Run, the live preview server |
+| `crates/fleece-core` | No window: the Ollama client, chats and settings, how changes are found and placed, what fits this computer, Hugging Face search, updating Ollama, Run, the live preview server |
 | `crates/sedge-kit` | The shared Sedge look: themes, fonts, icons, the theme picker |
 | `app/src/chat_view.rs` | The chat window, sidebar, composer, Chat/Code switch and main menu |
 | `app/src/code.rs`, `code_view.rs` | Code mode: files, tabs, Run and Output, the assistant and its change cards |

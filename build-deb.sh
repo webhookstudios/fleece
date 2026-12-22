@@ -60,18 +60,21 @@ Architecture: $ARCH
 Maintainer: webhookstudios <354619278+webhookstudios@users.noreply.github.com>
 Installed-Size: $(du -sk "$STAGE/usr" | cut -f1)
 Depends: libc6 (>= $GLIBC), libgcc-s1, libegl1, libxkbcommon0, libwayland-client0 | libx11-xcb1
-Recommends: xdg-desktop-portal
+Recommends: xdg-desktop-portal, libvulkan1, libgomp1, libstdc++6, mesa-vulkan-drivers
 Section: utils
 Priority: optional
 Homepage: https://webhookstudioapps.netlify.app
-Description: Chat and code with the AI models on your computer
+Description: Chat, code and make pictures with AI on your computer
  Fleece is a chat window and a small coding workspace for local Ollama
  models. Pick a model, type, and get streamed answers with formatted text,
  tables and highlighted code. Download models with progress bars, keep your
  chats in a searchable sidebar, and switch to Code mode to edit a project
  with an assistant that suggests changes you review and apply, then run it.
  .
- Needs Ollama, installed separately. Part of the Sedge family of
+ Images turns words into pictures on your graphics card; its engine and
+ models are downloaded only when you set it up.
+ .
+ Chat and Code need Ollama, installed separately. Part of the Sedge family of
  webhookstudios apps.
 EOT
 

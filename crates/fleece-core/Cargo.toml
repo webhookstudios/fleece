@@ -12,3 +12,4 @@ ureq.workspace = true
 dirs.workspace = true
 regex.workspace = true
 similar.workspace = true
+sysinfo.workspace = true

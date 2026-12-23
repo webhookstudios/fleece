@@ -1,10 +1,11 @@
 //! A small client for the Ollama HTTP API.
 //!
 //! Streams (chat answers and downloads) arrive as newline-delimited JSON. Each is read on the
-//! caller's thread; setting the `cancel` flag ends it after the next line.
+//! caller's thread; setting the `cancel` flag ends it within a moment.
 
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -38,6 +39,16 @@ pub struct ModelInfo {
     pub size: u64,
     #[serde(default)]
     pub details: ModelDetails,
+    /// Set when the model runs on someone else's servers.
+    #[serde(default)]
+    remote_host: String,
+    #[serde(default)]
+    remote_model: String,
+}
+
+/// Does this name ask for a model that runs on Ollama's servers?
+pub fn runs_elsewhere(name: &str) -> bool {
+    name.trim().rsplit_once(':').is_some_and(|(_, tag)| tag.to_lowercase().ends_with("cloud"))
 }
 
 /// One piece of a streamed chat answer.
@@ -45,6 +56,8 @@ pub struct ModelInfo {
 pub struct ChatChunk {
     pub content: String,
     pub thinking: String,
+    /// Tools the model wants used, as Ollama sends them.
+    pub tool_calls: Vec<Value>,
     pub done: bool,
     /// Tokens per second, on the last chunk.
     pub rate: Option<f64>,
@@ -81,6 +94,14 @@ impl Client {
         OllamaError(format!("Can't reach Ollama at {}.", self.host))
     }
 
+    /// In Offline mode only an Ollama on this computer is asked.
+    fn reachable(&self) -> Result<(), OllamaError> {
+        if fleece_net::offline() && !fleece_net::is_here(&self.host) {
+            return Err(OllamaError("Offline mode is on, and Settings points Fleece at Ollama on another computer.".into()));
+        }
+        Ok(())
+    }
+
     fn check(&self, resp: ureq::http::Response<ureq::Body>) -> Result<ureq::http::Response<ureq::Body>, OllamaError> {
         let status = resp.status().as_u16();
         if status < 400 {
@@ -92,12 +113,14 @@ impl Client {
     }
 
     fn get_json(&self, path: &str, wait: u64) -> Result<Value, OllamaError> {
+        self.reachable()?;
         let resp = self.agent(wait).get(format!("{}{path}", self.host)).call().map_err(|_| self.unreachable())?;
         let text = self.check(resp)?.into_body().read_to_string().map_err(|_| self.unreachable())?;
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
     fn post(&self, path: &str, payload: &Value, wait: u64) -> Result<ureq::http::Response<ureq::Body>, OllamaError> {
+        self.reachable()?;
         let resp = self.agent(wait).post(format!("{}{path}", self.host)).send_json(payload).map_err(|_| self.unreachable())?;
         self.check(resp)
     }
@@ -110,6 +133,9 @@ impl Client {
     pub fn models(&self) -> Result<Vec<ModelInfo>, OllamaError> {
         let v = self.get_json("/api/tags", 10)?;
         let mut models: Vec<ModelInfo> = serde_json::from_value(v.get("models").cloned().unwrap_or(Value::Array(vec![]))).unwrap_or_default();
+        // Ollama can also list models that run on its makers' servers. Those are left out, so
+        // nothing said to a model leaves this computer.
+        models.retain(|m| m.remote_host.is_empty() && m.remote_model.is_empty() && !runs_elsewhere(&m.name));
         models.sort_by_key(|m| m.name.to_lowercase());
         Ok(models)
     }
@@ -127,8 +153,7 @@ impl Client {
 
     /// Streams a chat answer, calling `on_chunk` for every piece, until done or cancelled.
     pub fn chat(&self, payload: &Value, cancel: &AtomicBool, mut on_chunk: impl FnMut(ChatChunk)) -> Result<(), OllamaError> {
-        let resp = self.post("/api/chat", payload, 600)?;
-        self.read_lines(resp, cancel, |v| {
+        self.read_lines("/api/chat", payload, cancel, |v| {
             let msg = v.get("message");
             let field = |k: &str| msg.and_then(|m| m.get(k)).and_then(Value::as_str).unwrap_or("").to_string();
             let done = v.get("done").and_then(Value::as_bool).unwrap_or(false);
@@ -136,20 +161,26 @@ impl Client {
                 (Some(n), Some(d)) if done && d > 0.0 => Some(n / (d / 1e9)),
                 _ => None,
             };
-            on_chunk(ChatChunk { content: field("content"), thinking: field("thinking"), done, rate });
+            let tool_calls = msg.and_then(|m| m.get("tool_calls")).and_then(Value::as_array).cloned().unwrap_or_default();
+            on_chunk(ChatChunk { content: field("content"), thinking: field("thinking"), tool_calls, done, rate });
         })
     }
 
     /// Downloads a model, calling `on_progress(status, completed, total)` as it goes.
     pub fn pull(&self, name: &str, cancel: &AtomicBool, mut on_progress: impl FnMut(&str, Option<u64>, Option<u64>)) -> Result<(), OllamaError> {
-        let resp = self.post("/api/pull", &json!({ "model": name, "stream": true }), 600)?;
-        self.read_lines(resp, cancel, |v| {
+        // Ollama fetches it, but at Fleece's asking.
+        fleece_net::check().map_err(OllamaError)?;
+        if runs_elsewhere(name) {
+            return Err(OllamaError("That model runs on Ollama's servers, not on this computer, so Fleece doesn't use it.".into()));
+        }
+        self.read_lines("/api/pull", &json!({ "model": name, "stream": true }), cancel, |v| {
             let status = v.get("status").and_then(Value::as_str).unwrap_or("");
             on_progress(status, v.get("completed").and_then(Value::as_u64), v.get("total").and_then(Value::as_u64));
         })
     }
 
     pub fn delete(&self, name: &str) -> Result<(), OllamaError> {
+        self.reachable()?;
         let resp = self
             .agent(30)
             .delete(format!("{}/api/delete", self.host))
@@ -159,13 +190,34 @@ impl Client {
         self.check(resp).map(|_| ())
     }
 
-    fn read_lines(&self, resp: ureq::http::Response<ureq::Body>, cancel: &AtomicBool, mut each: impl FnMut(&Value)) -> Result<(), OllamaError> {
-        let reader = BufReader::new(resp.into_body().into_reader());
-        for line in reader.lines() {
+    /// Asks for something that is answered line by line. A model can be silent for a minute
+    /// while it loads, so the reading waits in a thread of its own and Stop works at once.
+    /// The thread hangs up at the next line, which makes Ollama stop too.
+    fn read_lines(&self, path: &'static str, payload: &Value, cancel: &AtomicBool, mut each: impl FnMut(&Value)) -> Result<(), OllamaError> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<String, OllamaError>>(64);
+        let (client, payload) = (self.clone(), payload.clone());
+        std::thread::spawn(move || {
+            let resp = match client.post(path, &payload, 600) {
+                Ok(r) => r,
+                Err(e) => return drop(tx.send(Err(e))),
+            };
+            for line in BufReader::new(resp.into_body().into_reader()).lines() {
+                let line = line.map_err(|_| OllamaError("The connection to Ollama was lost.".into()));
+                let last = line.is_err();
+                if tx.send(line).is_err() || last {
+                    return;
+                }
+            }
+        });
+        loop {
             if cancel.load(Ordering::Relaxed) {
                 return Ok(());
             }
-            let line = line.map_err(|_| OllamaError("The connection to Ollama was lost.".into()))?;
+            let line = match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(line) => line?,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
             let line = line.trim();
             if line.is_empty() {
                 continue;

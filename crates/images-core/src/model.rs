@@ -188,16 +188,6 @@ pub struct Progress {
     pub stop: AtomicBool,
 }
 
-fn agent() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-    ureq::Agent::config_builder()
-        .tls_config(tls)
-        .timeout_connect(Some(std::time::Duration::from_secs(20)))
-        .timeout_recv_response(Some(std::time::Duration::from_secs(60)))
-        .build()
-        .into()
-}
-
 /// Downloads packs one file after another, carrying on from parts already there, and checks
 /// each arrived whole. `progress.done` counts across all of them.
 pub fn download(data: &Path, ids: &[&str], progress: &Progress) -> Result<(), String> {
@@ -226,7 +216,7 @@ fn download_part(data: &Path, what: &Part, before: u64, progress: &Progress) -> 
 }
 
 /// Downloads one file to `target`, resuming a part and checking it arrived whole.
-fn fetch(target: &Path, url: &str, size: u64, expected: &str, before: u64, progress: &Progress) -> Result<(), String> {
+pub fn fetch(target: &Path, url: &str, size: u64, expected: &str, before: u64, progress: &Progress) -> Result<(), String> {
     if std::fs::metadata(target).is_ok_and(|m| m.len() == size) {
         return Ok(());
     }
@@ -239,11 +229,14 @@ fn fetch(target: &Path, url: &str, size: u64, expected: &str, before: u64, progr
     }
     progress.done.store(before + have, Ordering::Relaxed);
     if have < size {
-        let mut req = agent().get(url);
+        let mut req = fleece_net::agent(None)?.get(url);
         if have > 0 {
             req = req.header("Range", format!("bytes={have}-"));
         }
         let mut res = req.call().map_err(|e| format!("Couldn't reach Hugging Face: {e}"))?;
+        if res.status().as_u16() >= 400 {
+            return Err(format!("The download site answered with an error ({}). Try again later.", res.status().as_u16()));
+        }
         let resumed = res.status().as_u16() == 206;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
@@ -261,6 +254,7 @@ fn fetch(target: &Path, url: &str, size: u64, expected: &str, before: u64, progr
             if progress.stop.load(Ordering::Relaxed) {
                 return Err("Stopped. It carries on from here next time.".into());
             }
+            fleece_net::check()?;
             let n = body.read(&mut buf).map_err(|e| format!("The download broke off: {e}. Try again to carry on."))?;
             if n == 0 {
                 break;
@@ -285,7 +279,9 @@ fn fetch(target: &Path, url: &str, size: u64, expected: &str, before: u64, progr
 
 /// Keeps a copy of the license with the model. Not fatal if it can't be fetched.
 pub fn save_license(data: &Path) {
-    if let Ok(mut res) = agent().get(LICENSE_RAW).call()
+    if let Ok(agent) = fleece_net::agent(None)
+        && let Ok(mut res) = agent.get(LICENSE_RAW).call()
+        && res.status().is_success()
         && let Ok(text) = res.body_mut().read_to_string() {
             let _ = crate::store::write_atomic(&data.join("models").join("LICENSE-openrail++.md"), text.as_bytes());
         }

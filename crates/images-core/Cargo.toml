@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+fleece-net = { path = "../fleece-net" }
 serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
@@ -15,6 +16,9 @@ base64.workspace = true
 getrandom.workspace = true
 dirs.workspace = true
 chrono.workspace = true
+image.workspace = true
+rten = { version = "0.28", features = ["all-ops"] }
+rten-tensor = "0.28"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

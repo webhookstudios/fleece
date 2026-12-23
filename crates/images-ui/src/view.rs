@@ -7,7 +7,7 @@ use images_core::model;
 use images_core::store::STYLES;
 use sedge_kit::{self as kit, icons};
 
-use crate::app::{App, QUALITIES, SHAPES, Tab, Use};
+use crate::app::{App, QUALITIES, RATIOS, SHAPES, SIZES, pixels, Tab, Use};
 
 pub const SIDE: f32 = 236.0;
 
@@ -110,6 +110,8 @@ pub(crate) fn choice(ui: &mut Ui, names: &[(&str, String)], on: &mut usize) {
 fn side(app: &mut App, ui: &mut Ui) {
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         shapes(app, ui);
+        resolution(app, ui);
+        better_faces(app, ui);
         heading(ui, "Style");
         style_menu(ui, "create-style", &mut app.config.create_style);
         quality(app, ui);
@@ -162,19 +164,62 @@ pub(crate) fn shapes(app: &mut App, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.x = 4.0;
         let cell = (ui.available_width() - 16.0) / SHAPES.len() as f32;
         for (i, (name, w, h)) in SHAPES.iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(vec2(cell, 38.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(vec2(cell, 54.0), Sense::click());
             let on = app.config.shape == i;
             let fill = if on { p.accent_bg.gamma_multiply(0.35) } else if resp.hovered() { p.hover } else { Color32::TRANSPARENT };
             ui.painter().rect_filled(rect, CornerRadius::same(7), fill);
             let scale = 26.0 / (*w.max(h) as f32);
-            let shape = Rect::from_center_size(rect.center(), vec2(*w as f32 * scale, *h as f32 * scale));
+            let shape = Rect::from_center_size(rect.center_top() + vec2(0.0, 19.0), vec2(*w as f32 * scale, *h as f32 * scale));
             let stroke = Stroke::new(if on { 2.0 } else { 1.5 }, if on { p.accent } else { p.muted });
             ui.painter().rect_stroke(shape, CornerRadius::same(3), stroke, egui::StrokeKind::Inside);
+            ui.painter().text(rect.center_bottom() - vec2(0.0, 10.0), egui::Align2::CENTER_CENTER, RATIOS[i], egui::FontId::proportional(11.5), if on { p.fg } else { p.muted });
             if resp.on_hover_text(format!("{name} · {w} × {h}")).clicked() {
                 app.config.shape = i;
             }
         }
     });
+}
+
+/// The sizes the chosen shape comes in.
+pub(crate) fn resolution(app: &mut App, ui: &mut Ui) {
+    heading(ui, "Resolution");
+    let shape = app.config.shape;
+    let name = |size: usize| {
+        let (w, h) = pixels(shape, size);
+        format!("{w} × {h}")
+    };
+    egui::ComboBox::from_id_salt("resolution").width(ui.available_width()).selected_text(name(app.config.size)).show_ui(ui, |ui| {
+        for (i, (label, _)) in SIZES.iter().enumerate() {
+            ui.selectable_value(&mut app.config.size, i, format!("{} · {label}", name(i)));
+        }
+    });
+    if app.config.size > 0 {
+        ui.label(RichText::new("More detail, but each picture takes several times longer.").size(12.0).color(kit::palette(ui.ctx()).muted));
+    }
+}
+
+/// An on/off switch with its name beside it. Clicking the name works too.
+pub(crate) fn switch(ui: &mut Ui, on: &mut bool, text: &str) -> bool {
+    ui.horizontal(|ui| {
+        let changed = kit::shared::toggle(ui, on).changed();
+        if ui.add(egui::Label::new(text).sense(egui::Sense::click())).clicked() {
+            *on = !*on;
+            return true;
+        }
+        changed
+    })
+    .inner
+}
+
+/// How often small faces are drawn again, larger.
+pub(crate) fn better_faces(app: &mut App, ui: &mut Ui) {
+    heading(ui, "Better faces");
+    let options = [("Off", "Leave faces as they are".to_string()), ("On", "Draw small faces again up close".into()), ("Extra", "Then once more, closer, for finer eyes and mouths".into())];
+    let mut pick = app.config.mend_faces.min(2) as usize;
+    choice(ui, &options, &mut pick);
+    app.config.mend_faces = pick as u8;
+    let note = ["Faces stay as they were first drawn.", "Draws small faces again up close. Adds time for each face.", "Two passes for finer eyes and mouths. Takes twice as long for each face."][pick];
+    ui.add(egui::Label::new(RichText::new(note).size(12.0).color(kit::palette(ui.ctx()).muted)).wrap());
 }
 
 pub(crate) fn quality(app: &mut App, ui: &mut Ui) {
@@ -324,9 +369,12 @@ fn stage(app: &mut App, ui: &mut Ui) {
     let p = kit::palette(ui.ctx());
     if let Some(r) = &app.running {
         let which = if r.count > 1 { format!("Picture {} of {} · ", (r.made + 1).min(r.count), r.count) } else { String::new() };
-        let sampling = r.step.stage == "sampling" && r.step.total > 0;
+        let face = r.step.stage.starts_with("face");
+        let sampling = (r.step.stage == "sampling" || face) && r.step.total > 0;
         let text = if r.loading {
             "Loading the model…".to_string()
+        } else if face {
+            format!("{which}Improving {}…", r.step.stage)
         } else if sampling {
             format!("{which}Step {} of {}", r.step.done, r.step.total)
         } else if r.step.stage.contains("decod") {
@@ -487,7 +535,7 @@ fn setup_card(app: &mut App, ui: &mut Ui, muted: Color32) {
     if let Some(error) = &app.error {
         ui.colored_label(kit::palette(ui.ctx()).accent, error);
     }
-    ui.checkbox(&mut app.agreed, "I agree to these rules and the license");
+    switch(ui, &mut app.agreed, "I agree to these rules and the license");
     ui.add_space(8.0);
     ui.add_enabled_ui(app.agreed, |ui| {
         if have {

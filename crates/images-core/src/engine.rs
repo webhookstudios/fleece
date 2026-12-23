@@ -77,6 +77,9 @@ pub struct Request {
     pub negative: String,
     pub width: u32,
     pub height: u32,
+    /// Redraw the finished picture at this larger size, adding detail. The models only compose
+    /// well near their own size; asked for more at once, they repeat things.
+    pub enlarge: Option<(u32, u32)>,
     pub steps: u32,
     pub guidance: f32,
     pub seed: u64,
@@ -86,6 +89,8 @@ pub struct Request {
     pub scheduler: &'static str,
     /// A picture that sets the face or the style.
     pub matching: Option<Matching>,
+    /// How many times small faces are drawn again once the picture is made.
+    pub mend_faces: u8,
 }
 
 #[derive(Clone)]
@@ -98,6 +103,11 @@ pub struct Matching {
 }
 
 impl Request {
+    /// The size of the picture that comes back.
+    pub fn size(&self) -> (u32, u32) {
+        self.enlarge.unwrap_or((self.width, self.height))
+    }
+
     /// The engine only matches faces and styles from a script of its own language. Numbers and
     /// our own file names go into the script; the words and the picture are passed alongside,
     /// so nothing typed is ever read as code. The picture comes back without being written.
@@ -105,6 +115,22 @@ impl Request {
         let model = model.file_name().unwrap_or_default().to_string_lossy();
         let Self { width, height, steps, guidance, sampler, scheduler, .. } = self;
         let (adapter, strength, seed) = (m.adapter, m.strength, self.seed % i64::MAX as u64);
+        // A second pass over the enlarged picture, from part-way through a short set of steps.
+        let second = self.enlarge.map_or(String::new(), |(w, h)| {
+            let again = (steps / 3).clamp(4, 12);
+            let (keep, twice) = (again + 1, again * 2);
+            format!(
+                r#"    drawn = vae_decode(vae, unet_to_vae_latents(vae, latent), tiling = tiling())
+    enlarged = tensor::clamp(tensor::interpolate(image::to_f32(drawn), size = [{w}, {h}], mode = "bicubic"), 0, 1)
+    large_base = vae_to_unet_latents(vae, vae_encode(vae, enlarged, rng = rng, posterior = "mode", tiling = tiling()))
+    late = make_sigmas(guided, latent = large_base, scheduler = "{scheduler}", steps = {twice})[-{keep}:]
+    restart = add_noise(guided, large_base, tensor::randn_like(large_base, rng = rng), sigma = late[0])
+    large = sample(restart, late, predict = guided, method = "{sampler}", rng = rng)
+"#
+            )
+        });
+        // The script language doesn't let a name be used twice.
+        let finished = if self.enlarge.is_some() { "large" } else { "latent" };
         let source = format!(
             r#"fn main(reference, prompt, negative) {{
     unet = load_unet("models/checkpoints/{model}")
@@ -123,7 +149,7 @@ impl Request {
     rng = make_rng("cuda", seed = {seed})
     start = add_noise(guided, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
     latent = sample(start, sigmas, predict = guided, method = "{sampler}", rng = rng)
-    picture = vae_decode(vae, unet_to_vae_latents(vae, latent), tiling = tiling())
+{second}    picture = vae_decode(vae, unet_to_vae_latents(vae, {finished}), tiling = tiling())
     return {{picture = image::encode(picture, format = "png")}}
 }}
 "#
@@ -153,6 +179,17 @@ impl Request {
             },
             "vae_tiling_params": { "enabled": true }
         });
+        if let Some((w, h)) = self.enlarge {
+            body["hires"] = json!({
+                "enabled": true,
+                "upscaler": "Lanczos",
+                "target_width": w,
+                "target_height": h,
+                // All of these are run, however low the strength is.
+                "steps": (self.steps / 3).clamp(4, 12),
+                "denoising_strength": 0.35
+            });
+        }
         if let Some((picture, strength)) = &self.start_from {
             body["init_image"] = json!(&**picture);
             body["strength"] = json!(strength);

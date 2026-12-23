@@ -1,0 +1,18 @@
+[package]
+name = "speech-core"
+description = "Fleece's voices: reading words, speaking them on this computer, playing and saving the sound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+images-core = { path = "../images-core" }
+serde_json.workspace = true
+flate2 = "1"
+# Reading English aloud. Only its hand-made word lists: the "silver" ones and espeak come from
+# a program under a stricter license than Fleece's.
+misaki-rs = { version = "0.12.0", default-features = false, features = ["gb"] }
+rten = { version = "0.28", features = ["all-ops"] }
+rten-tensor = "0.28"
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+shine-rs = "0.1.6"

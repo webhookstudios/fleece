@@ -53,6 +53,14 @@ pub fn wants_change(question: &str) -> bool {
 
 const CODE_HINTS: &[&str] = &["coder", "code", "codestral", "devstral", "starcoder", "deepseek-r1", "gpt-oss"];
 
+/// "7.6B" → 7.6, "137M" → 0.137.
+pub fn billions(size: &str) -> Option<f64> {
+    static R: OnceLock<Regex> = OnceLock::new();
+    let c = R.get_or_init(|| Regex::new(r"(?i)^\s*([\d.]+)\s*([MB])").unwrap()).captures(size)?;
+    let n: f64 = c[1].parse().ok()?;
+    Some(if c[2].eq_ignore_ascii_case("M") { n / 1000.0 } else { n })
+}
+
 /// Why `name` may struggle in Code mode, or None when it should be fine.
 pub fn coding_tip(name: &str, details: &ModelDetails) -> Option<String> {
     let low = name.to_lowercase();
@@ -66,13 +74,7 @@ pub fn coding_tip(name: &str, details: &ModelDetails) -> Option<String> {
         return None;
     }
     let size = details.parameter_size.trim();
-    static R: OnceLock<Regex> = OnceLock::new();
-    let re = R.get_or_init(|| Regex::new(r"(?i)^([\d.]+)\s*([MB])").unwrap());
-    let billions = re.captures(size).and_then(|c| {
-        let n: f64 = c[1].parse().ok()?;
-        Some(if c[2].eq_ignore_ascii_case("M") { n / 1000.0 } else { n })
-    });
-    if billions.is_some_and(|b| b >= 7.0) {
+    if billions(size).is_some_and(|b| b >= 7.0) {
         return None;
     }
     let what = if size.is_empty() { "a general chat model".to_string() } else { format!("a small general chat model ({size} parameters)") };

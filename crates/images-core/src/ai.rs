@@ -69,12 +69,14 @@ pub fn local_models() -> Result<Vec<String>, String> {
 
 /// Downloads a local model, reporting (bytes done, bytes in all).
 pub fn pull(model: &str, mut progress: impl FnMut(u64, u64) -> bool) -> Result<(), String> {
+    fleece_net::check()?;
     let mut res = agent(None).post(format!("{OLLAMA}/api/pull")).send_json(json!({"model": model})).map_err(|e| format!("Couldn't ask Ollama for the model: {e}"))?;
     for line in BufReader::new(res.body_mut().as_reader()).lines() {
         let v: Value = serde_json::from_str(&line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         if let Some(e) = v["error"].as_str() {
             return Err(e.to_string());
         }
+        fleece_net::check()?;
         if !progress(v["completed"].as_u64().unwrap_or(0), v["total"].as_u64().unwrap_or(0)) {
             return Err("Stopped.".into());
         }

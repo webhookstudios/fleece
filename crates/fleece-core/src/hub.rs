@@ -63,15 +63,9 @@ pub struct Choices {
     pub split: bool,
 }
 
-/// An agent for secure connections. `limit` is the longest a whole request may take.
-pub(crate) fn agent(limit: Option<Duration>) -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
-    ureq::Agent::config_builder().tls_config(tls).https_only(true).timeout_connect(Some(Duration::from_secs(10))).timeout_global(limit).http_status_as_error(false).user_agent("Fleece").build().new_agent()
-}
-
 /// Reads a page as text; `site` names it in error messages.
 pub(crate) fn get_text(url: &str, query: &[(&str, &str)], site: &str) -> Result<String, String> {
-    let mut req = agent(Some(Duration::from_secs(20))).get(url);
+    let mut req = fleece_net::agent(Some(Duration::from_secs(20)))?.get(url);
     for (k, v) in query {
         req = req.query(k, v);
     }

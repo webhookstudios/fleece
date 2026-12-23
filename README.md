@@ -2,7 +2,7 @@
 
 *Part of the Sedge family of webhookstudios apps.*
 
-Chat, code and make pictures with AI on your own computer, using your local [Ollama](https://ollama.com) models for chat and code, for **Linux, Windows and Mac**. Pick a model, type, and get streamed answers, with no terminal needed. Switch to **Code** to edit a project with an assistant that suggests changes you review and apply.
+Chat, code, make pictures and turn words into speech with AI on your own computer, using your local [Ollama](https://ollama.com) models for chat and code, for **Linux, Windows and Mac**. Pick a model, type, and get streamed answers, with no terminal needed. Switch to **Code** to edit a project with an assistant that suggests changes you review and apply.
 
 Fleece 2.0 is a rewrite in Rust. It is one small program with everything built in, so there is nothing else to install apart from Ollama. Chats and settings from Fleece 1.x carry over.
 
@@ -13,6 +13,7 @@ Fleece 2.0 is a rewrite in Rust. It is one small program with everything built i
 ## Chat
 
 - Streamed answers with formatted text, lists, tables and highlighted code blocks with Copy and **Open in Code mode** buttons.
+- **Ask about files and pictures:** drop them on the window or use the paper clip. PDFs, Word documents (.docx), text and code work with any model; pictures need a model that can see them, and Fleece says which of yours can. The words of documents are saved with the chat; pictures never are.
 - **Switch models** from the box where you type.
 - **Download models** without the terminal, from small ones to 120B. Each shows whether it runs fast, well, slowly or not at all on your computer.
 - **Search Hugging Face** for community models and pick a size. Ollama does the downloading, so models split into several files aren't available yet.
@@ -36,6 +37,15 @@ Fleece 2.0 is a rewrite in Rust. It is one small program with everything built i
 
 ![Run prints the result in the Output panel](docs/screenshots/code-run.png)
 
+### The agent
+
+Switch the panel from **Ask** to **Agent** and describe what to build or change. The model then works on the open project by itself: it lists, reads, searches and writes files, runs commands, and carries on until it is done or you stop it.
+
+- **Check with me** asks before every change and command. **Ask on big steps**, the setting to begin with, asks before commands, deleting files and anything outside the project. **Hands-free** never asks. The choice is kept for each project.
+- Fleece copies the project's files before each task, so **Undo all** can put them back until you close Fleece, which deletes the copies. Files over 5 MB, `node_modules`, `target` and `.git` aren't copied, and what a command does outside the project can't be undone.
+- Commands run as you, with everything you can reach. Allow only what you understand.
+- It needs a model that can use tools. **Which models can do this?** in the empty panel lists yours.
+
 ### Which model to use for code
 
 Small general chat models can write code that looks right but doesn't run, and they often ignore the change format. The first time you use one in Code mode, Fleece explains this once and offers a coding model such as `qwen2.5-coder`. Choose **Use it anyway** and it won't ask again for that model.
@@ -47,9 +57,27 @@ Type a description and get a picture, made on your own graphics card.
 - The first visit sets it up: agree to the model license, then **Quick start** (RealVisXL V5.0 plus face and style matching, about 11 GB) or choose what to download. Nothing is downloaded until you ask.
 - **Create** one to four pictures, or **Batch**: a model in Ollama writes a list of descriptions you can edit, then makes them all.
 - **Start from a picture** to keep its layout, its style or a face.
+- **Better faces** finds small faces in a finished picture, draws each again up close and blends it back in, in the colors and light of the body it belongs to. It adds about a quarter of a picture's time for each face, works on up to six, and can be turned off. **Extra** goes over each face a second time, closer, which takes twice as long. It isn't used when matching a face or style.
 - Needs a graphics card with Vulkan (8 GB or more); on Linux, Ubuntu 24.04 or newer.
 
-**Private by design.** Pictures and the words for them are held in memory only. A picture is written to disk only when you save it, and saved files carry no description or settings. Nothing you type or make is sent anywhere, and Ollama's cloud models are never offered here.
+**Private by design.** Pictures and the words for them are held in memory only. A picture is written to disk only when you save it, and saved pictures carry no description or settings inside them. In a batch, file names come from the pictures' titles, and **Save all** can add a `catalog.csv` with the descriptions, which is off unless you turn it on. Nothing you type or make is sent anywhere, and Ollama's cloud models are never offered here.
+
+## Speech
+
+Type, paste or open some text and hear it in one of 13 natural voices, American or British, then save it as MP3 or WAV.
+
+- The voices are a 170 MB download, asked for on the first visit. They run on the processor, so no graphics card is needed.
+- English only for now.
+- The voices come from [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) under the Apache 2.0 license. The speech you make is yours to use, also in paid work.
+- Text and speech are kept in memory only, unless you save them.
+
+## Private, online or offline
+
+Nothing you type, open or make is collected or sent to us. Fleece goes online only for downloads and lookups you ask for: models, voices, the image engine, a Hugging Face search, or an Ollama update.
+
+Chats and recent projects carry over to the next time you open Fleece. In Settings, turn off **Keep chats** or **Keep Code history** to clear them whenever it closes. Pictures, in Chat or Images, are kept only if you save them.
+
+**Offline mode**, the button beside the main menu, blocks all of those. It covers Fleece itself. Ollama is a separate program with connections of its own, and commands you or the agent run can go online, so in Offline mode the agent asks before every command, even when Hands-free. Models that run on Ollama's servers are never listed.
 
 ## Download
 
@@ -103,6 +131,7 @@ cargo run --release
 | `app/src/chat_view.rs` | The chat window, sidebar, composer, Chat/Code switch and main menu |
 | `app/src/code.rs`, `code_view.rs` | Code mode: files, tabs, Run and Output, the assistant and its change cards |
 | `app/src/editor.rs` | The editor, minimap, and find and replace |
+| `app/src/agent.rs`, `crates/fleece-core/src/agent.rs`, `restore.rs` | The agent: its panel, its tools and permissions, and undo |
 | `app/src/markdown.rs` | Formatted answers and highlighted code blocks |
 | `app/src/dialogs.rs` | Settings, Get models and the other dialogs |
 

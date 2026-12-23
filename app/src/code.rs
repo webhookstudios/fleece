@@ -142,6 +142,10 @@ pub fn lang_for(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
+pub fn folder_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "this folder".into())
+}
+
 pub fn language_name(key: &str) -> &'static str {
     match crate::markdown::syntax_key(key).as_str() {
         "py" => "Python",
@@ -395,6 +399,7 @@ pub struct CodeWs {
     pub server: Option<PreviewServer>,
     pub preview_url: Option<String>,
     pub ai: Assistant,
+    pub agent: crate::agent::Agent,
     pub confirm: Option<Confirm>,
     pub run_settings: Option<RunSettings>,
     pub quick_open: Option<QuickOpen>,
@@ -420,6 +425,7 @@ impl CodeWs {
             server: None,
             preview_url: None,
             ai: Assistant::new(),
+            agent: crate::agent::Agent::new(config.agent_on),
             confirm: None,
             run_settings: None,
             quick_open: None,
@@ -441,10 +447,11 @@ impl CodeWs {
     }
 
     pub fn busy(&self) -> bool {
-        self.ai.streaming() || self.output.job.is_some() || self.tabs.iter().any(|t| t.flash.is_some())
+        self.ai.streaming() || self.agent.working() || self.output.job.is_some() || self.tabs.iter().any(|t| t.flash.is_some())
     }
 
     pub fn poll(&mut self) {
+        self.poll_agent();
         if let Some(job) = &mut self.output.job {
             if let Some(code) = job.poll() {
                 self.output.exit = Some(code);
@@ -464,6 +471,7 @@ impl CodeWs {
         self.output.job = None;
         self.server = None;
         self.ai.stop(false);
+        self.agent.shutdown();
     }
 
     pub fn tab(&self) -> Option<&Tab> {
@@ -575,12 +583,14 @@ impl CodeWs {
                 self.recent.insert(0, p);
                 self.recent.truncate(12);
                 self.ai.reset();
+                self.agent.reset();
                 None
             }
             After::CloseProject => {
                 self.tabs.clear();
                 self.current = 0;
                 self.project = None;
+                self.agent.reset();
                 self.server = None;
                 self.preview_url = None;
                 None

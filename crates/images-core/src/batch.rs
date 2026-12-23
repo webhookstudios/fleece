@@ -53,8 +53,9 @@ impl Batch {
         self.items.iter().filter(|i| i.picture.is_some() && i.saved.is_none()).count()
     }
 
-    /// Saves every made picture into `folder`, with a catalog.csv. Returns how many.
-    pub fn save_all(&mut self, folder: &Path, style: &str) -> std::io::Result<usize> {
+    /// Saves every made picture into `folder`. The descriptions are only written, to a
+    /// catalog.csv, when `catalog` is on. Returns how many.
+    pub fn save_all(&mut self, folder: &Path, style: &str, catalog: bool) -> std::io::Result<usize> {
         let mut out = String::from("number,title,description,style,seed,file\n");
         let mut count = 0;
         for (i, item) in self.items.iter_mut().enumerate() {
@@ -67,7 +68,7 @@ impl Batch {
             item.saved = Some(file);
             count += 1;
         }
-        if count > 0 {
+        if catalog && count > 0 {
             crate::store::save_new(folder, "catalog.csv", out.as_bytes())?;
         }
         Ok(count)
@@ -290,6 +291,19 @@ mod tests {
         assert_eq!(file_name(7, "A/B: \"kite\""), "007 A B kite.png");
         assert_eq!(count_in("make 50 stock photos"), Some(50));
         assert_eq!(count_in("stock photos"), None);
+    }
+
+    #[test]
+    fn descriptions_are_only_saved_when_asked() {
+        let mut b = Batch { items: import("a red kite", false), ..Default::default() };
+        b.items[0].picture = Some(b"png".to_vec().into());
+        for catalog in [false, true] {
+            let dir = std::env::temp_dir().join(format!("fleece-batch-{}", crate::random_u64()));
+            assert_eq!(b.save_all(&dir, "soft light", catalog).unwrap(), 1);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1 + catalog as usize);
+            assert_eq!(dir.join("catalog.csv").exists(), catalog);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]

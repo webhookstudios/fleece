@@ -4,6 +4,7 @@
 pub mod ai;
 pub mod batch;
 pub mod engine;
+pub mod faces;
 pub mod model;
 pub mod safety;
 pub mod store;

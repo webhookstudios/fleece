@@ -540,15 +540,8 @@ fn output(app: &mut FleeceApp, ui: &mut Ui) {
             });
         });
     });
-    let text = ws.output.text.lock().unwrap().clone();
-    let input_h = 40.0;
-    egui::ScrollArea::both().id_salt("output").stick_to_bottom(true).auto_shrink([false, false]).max_height(ui.available_height() - input_h).show(ui, |ui| {
-        egui::Frame::new().inner_margin(Margin::symmetric(12, 4)).show(ui, |ui| {
-            ui.style_mut().interaction.selectable_labels = true;
-            ui.add(egui::Label::new(RichText::new(text).font(FontId::monospace(13.0))).extend());
-        });
-    });
-    egui::Frame::new().inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
+    // First, at its own height: guessing it made the whole panel grow a little every frame.
+    egui::Panel::bottom("code-output-input").resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(Margin::symmetric(10, 4))).show(ui, |ui| {
         ui.horizontal(|ui| {
             let running = ws.output.job.is_some();
             ui.label(RichText::new(if running { icons::ARROW_RIGHT } else { "$" }).font(FontId::monospace(13.0)).color(p.muted));
@@ -564,6 +557,13 @@ fn output(app: &mut FleeceApp, ui: &mut Ui) {
                 }
                 r.request_focus();
             }
+        });
+    });
+    let text = ws.output.text.lock().unwrap().clone();
+    egui::ScrollArea::both().id_salt("output").stick_to_bottom(true).auto_shrink([false, false]).max_height(ui.available_height()).show(ui, |ui| {
+        egui::Frame::new().inner_margin(Margin::symmetric(12, 4)).show(ui, |ui| {
+            ui.style_mut().interaction.selectable_labels = true;
+            ui.add(egui::Label::new(RichText::new(text).font(FontId::monospace(13.0))).extend());
         });
     });
     if let Some(c) = command {
@@ -639,16 +639,28 @@ fn assistant(app: &mut FleeceApp, ui: &mut Ui) {
     let mut acts = vec![];
     egui::Frame::new().inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Assistant").strong().size(15.0));
+            let on = app.code().agent.on;
+            for (label, agent, tip) in [("Ask", false, "Answers questions and suggests changes to the open file"), ("Agent", true, "Works on the project by itself: files, commands and fixes")] {
+                if ui.selectable_label(on == agent, RichText::new(label).strong()).on_hover_text(tip).clicked() && on != agent {
+                    app.code().agent.on = agent;
+                    app.config.agent_on = agent;
+                    app.save_config();
+                }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if kit::icon_button_sized(ui, icons::BROOM, "Start a new conversation", 16.0, true, None).clicked() {
-                    app.code().ai.reset();
+                    if app.code().agent.on {
+                        app.code().agent.reset();
+                    } else {
+                        app.code().ai.reset();
+                    }
                 }
+                let working = app.code().agent.working();
                 let ai = &app.code().ai;
                 let current = ai.model.clone();
                 let models = ai.models.clone();
                 let mut pick = None;
-                ui.add_enabled_ui(!models.is_empty() && !ai.streaming(), |ui| {
+                ui.add_enabled_ui(!models.is_empty() && !ai.streaming() && !working, |ui| {
                     egui::ComboBox::from_id_salt("code-model")
                         .selected_text(RichText::new(if current.is_empty() { "No models".into() } else { fleece_core::hub::display_name(&current) }).strong())
                         .height(320.0)
@@ -674,6 +686,10 @@ fn assistant(app: &mut FleeceApp, ui: &mut Ui) {
     egui::ScrollArea::vertical().id_salt("ai-scroll").stick_to_bottom(true).auto_shrink([false, false]).max_height(ui.available_height() - bottom_h).show(ui, |ui| {
         egui::Frame::new().inner_margin(Margin { left: 14, right: 14, top: 14, bottom: 30 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if app.code().agent.on {
+                crate::agent::body(app, ui);
+                return;
+            }
             let ws = app.code.as_mut().unwrap();
             if ws.ai.items.is_empty() {
                 ui.vertical_centered(|ui| {
@@ -749,6 +765,10 @@ fn assistant(app: &mut FleeceApp, ui: &mut Ui) {
 
     // The context chip and the message box.
     egui::Frame::new().inner_margin(Margin { left: 10, right: 10, top: 4, bottom: 10 }).show(ui, |ui| {
+        let agent = app.code().agent.on;
+        if agent {
+            crate::agent::controls(app, ui);
+        }
         let ws = app.code.as_mut().unwrap();
         let chip = match ws.tab() {
             None => None,
@@ -759,10 +779,12 @@ fn assistant(app: &mut FleeceApp, ui: &mut Ui) {
                 None => format!("{}  {}", t.title(), icons::X),
             }),
         };
-        let text = chip.clone().unwrap_or_else(|| "No file open".into());
-        let r = ui.add_enabled(chip.is_some(), egui::Button::new(RichText::new(text).size(12.5)).corner_radius(CornerRadius::same(12)));
-        if r.on_hover_text("What the assistant can see. Click to include or leave out the file.").clicked() {
-            ws.ai.include_file = !ws.ai.include_file;
+        if !agent {
+            let text = chip.clone().unwrap_or_else(|| "No file open".into());
+            let r = ui.add_enabled(chip.is_some(), egui::Button::new(RichText::new(text).size(12.5)).corner_radius(CornerRadius::same(12)));
+            if r.on_hover_text("What the assistant can see. Click to include or leave out the file.").clicked() {
+                ws.ai.include_file = !ws.ai.include_file;
+            }
         }
         ui.add_space(4.0);
         let id = egui::Id::unique("ai-input");
@@ -778,27 +800,33 @@ fn assistant(app: &mut FleeceApp, ui: &mut Ui) {
                 let r = egui::ScrollArea::vertical()
                     .id_salt("ai-input-scroll")
                     .max_height(140.0)
-                    .show(ui, |ui| ui.add(egui::TextEdit::multiline(&mut ws.ai.input).id(id).hint_text("Ask about this code…").frame(egui::Frame::NONE).desired_rows(2).desired_width(f32::INFINITY).margin(Margin::ZERO)))
+                    .show(ui, |ui| ui.add(egui::TextEdit::multiline(&mut ws.ai.input).id(id).hint_text(if agent { "What should it build or change?" } else { "Ask about this code…" }).frame(egui::Frame::NONE).desired_rows(2).desired_width(f32::INFINITY).margin(Margin::ZERO)))
                     .inner;
                 if ws.ai.focus {
                     r.request_focus();
                     ws.ai.focus = false;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let (icon, tip) = if ws.ai.streaming() { (icons::STOP, "Stop") } else { (icons::ARROW_UP, "Send") };
+                    let (icon, tip) = if ws.ai.streaming() || ws.agent.working() { (icons::STOP, "Stop") } else { (icons::ARROW_UP, "Send") };
                     if kit::accent_button(ui, icon, tip, 32.0).clicked() {
                         send = true;
                     }
                 });
             });
         if send {
-            if ws.ai.streaming() {
+            if ws.agent.working() {
+                ws.agent.stop();
+            } else if ws.ai.streaming() {
                 ws.ai.stop(true);
             } else {
                 let q = ws.ai.input.trim().to_string();
                 if !q.is_empty() {
                     ws.ai.input.clear();
-                    app.ask(&q, "", None);
+                    if agent {
+                        app.agent_ask(&q);
+                    } else {
+                        app.ask(&q, "", None);
+                    }
                 }
             }
         }

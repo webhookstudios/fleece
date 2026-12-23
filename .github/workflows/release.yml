@@ -17,6 +17,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # For playing speech.
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - run: ./build-deb.sh
       - uses: actions/upload-artifact@v4
         with:

@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+fleece-net = { path = "../fleece-net" }
 serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
@@ -13,3 +14,7 @@ dirs.workspace = true
 regex.workspace = true
 similar.workspace = true
 sysinfo.workspace = true
+image.workspace = true
+base64.workspace = true
+zip.workspace = true
+pdf-extract = "0.12"

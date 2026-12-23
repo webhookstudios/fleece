@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sedge-kit", "crates/fleece-core", "crates/images-core", "crates/images-ui", "app", "tools/render-icon"]
+members = ["crates/sedge-kit", "crates/fleece-core", "crates/images-core", "crates/images-ui", "crates/fleece-net", "crates/speech-core", "app", "tools/render-icon"]
 
 [workspace.package]
 version = "2.2.0"
@@ -8,7 +8,7 @@ edition = "2024"
 license = "GPL-2.0-or-later"
 
 [workspace.dependencies]
-egui = "0.38"
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11", "persistence"] }
 egui_extras = { version = "0.38", default-features = false, features = ["syntect", "image"] }
 egui-phosphor = "0.15"

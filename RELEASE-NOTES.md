@@ -1,13 +1,34 @@
 # Fleece 2.2.0
 
-Fleece can now make pictures, run bigger and better models, and keep Ollama up to date.
+Fleece can now make pictures and speech, answer questions about your files, work on code by itself, and run bigger and better models. All of it runs on your own computer.
 
 ## Images
 
 - **A new tab beside Chat and Code:** make pictures from words on your own computer, one at a time or in batches, or start from a picture of your own.
-- **Private:** pictures and descriptions stay in memory unless you save a picture. They are never sent anywhere.
+- **Pick a shape and a resolution:** shapes show their proportions, such as 16:9, and each comes in three sizes, up to 2048 × 2048 for a square. The larger sizes add detail and take longer.
+- **Better faces:** small faces are found, drawn again up close and blended back in. **Extra** adds a second, closer pass, and you can turn it off.
+- **See batch pictures large:** click a finished picture in the list to open it, then use the arrows to step through the rest.
+- **Private:** pictures and descriptions stay in memory unless you save a picture. **Save all** can add a list of the descriptions, which is off unless you turn it on. They are never sent anywhere.
 - **Only if you want it:** the image engine and models are downloaded when you ask. The recommended set is about 11 GB.
 - **What it needs:** a graphics card with Vulkan and 8 GB of memory or more. On Linux, Images needs Ubuntu 24.04 or newer; the rest of Fleece still works on 22.04.
+
+## Speech
+
+- **Another new tab:** type, paste or open text and hear it in one of 13 natural voices, American or British. Save it as MP3 or WAV.
+- **Yours to use:** the voices' license allows using what you make, also in paid work.
+- **No graphics card needed:** the voices are a 170 MB download. English only for now.
+
+## Files and pictures in Chat
+
+- **Ask about your own files:** drop PDFs, Word documents, text or pictures on the chat, or use the paper clip. Pictures need a model that can see them, and Fleece points you to one. Pictures are never saved with the chat.
+
+## Offline mode, and a clear promise
+
+- **Offline mode:** one button at the top blocks every internet connection Fleece makes.
+- **Keep chats** and **Keep Code history:** two switches in Settings. Turn one off to clear your chats, or forget your recent projects, whenever Fleece closes.
+- Code: the Output panel no longer grows until it covers the editor.
+- **A first-launch page** says what stays private, when Fleece goes online, and what the licenses mean. Nothing you do is collected, online or offline.
+- **Only local models:** models that run on Ollama's servers are no longer listed.
 
 ## Bigger and better models
 
@@ -16,10 +37,18 @@ Fleece can now make pictures, run bigger and better models, and keep Ollama up t
 - **Hugging Face:** pick from popular models, or search thousands more and choose a size. The popular ones were all checked to download with Ollama.
 - **Update Ollama from Fleece:** when a model needs a newer Ollama, Fleece offers to update it and then carries on with the download. You can also check for updates under **On this computer**. On Windows and Mac, Fleece downloads Ollama's own installer and opens it for you.
 
+## An agent in Code
+
+- **Agent, beside Ask:** describe what to build or change, and the model works on your project by itself. It reads and writes files, runs commands, reads the errors and fixes them. The editor stays open, so you can watch and edit too.
+- **You choose how much it may do:** **Check with me** asks before every change and command, **Ask on big steps** asks before commands, deleting and anything outside the project, and **Hands-free** never asks. Each project remembers its own.
+- **Review and undo:** see every file a task changed, line by line, or put them all back. Undo covers the files in your project, not what a command did elsewhere.
+- **Know which models can do it:** the first time, Fleece shows which of your models are up to it and which better ones fit your computer.
+
 ## Smaller changes
 
 - Download progress is now a ring that closes as the download goes on, with the stop button inside.
 - Settings: names and descriptions no longer get squeezed into a narrow column, and the thinking option is a clear on/off switch.
+- Tables in answers use the full width with readable columns, line breaks inside them work, and special hyphens and symbols no longer show as boxes.
 - Clearer messages when a model can't be downloaded.
 - The Privacy page lists every place Fleece connects to, and when.
 

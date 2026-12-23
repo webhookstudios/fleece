@@ -1,0 +1,9 @@
+[package]
+name = "fleece-net"
+description = "Fleece's one way online: every connection to the internet is made here, and Offline mode closes it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ureq.workspace = true

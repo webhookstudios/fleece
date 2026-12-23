@@ -208,6 +208,11 @@ impl Job {
         }
     }
 
+    /// For commands nobody can type into: a program that waits for typing ends instead.
+    pub fn close_input(&mut self) {
+        self.stdin = None;
+    }
+
     pub fn stop(&mut self) {
         #[cfg(unix)]
         {

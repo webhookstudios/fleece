@@ -49,7 +49,13 @@ pub struct Config {
     pub accepted_license: bool,
     pub safe_for_work: bool,
     pub always_save_memory: bool,
+    /// Save all also writes a catalog.csv, which holds the descriptions.
+    pub save_catalog: bool,
+    /// How many times small faces are drawn again, larger, and put back: 0, 1 or 2.
+    pub mend_faces: u8,
     pub shape: usize,
+    /// Which of the shape's sizes: standard, large or extra large.
+    pub size: usize,
     pub quality: usize,
     pub count: u32,
     pub guidance: f32,
@@ -106,7 +112,10 @@ impl Default for Config {
             accepted_license: false,
             safe_for_work: true,
             always_save_memory: false,
+            save_catalog: false,
+            mend_faces: 1,
             shape: 0,
+            size: 0,
             quality: 1,
             count: 1,
             guidance: 5.0,

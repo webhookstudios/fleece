@@ -3,8 +3,10 @@
 
 use std::path::PathBuf;
 
-use egui::{Align, Layout, RichText, Ui, Vec2};
+use egui::{Align, Color32, Layout, RichText, Ui, Vec2};
 use fleece_core::hub::{Choice, SUGGESTED, display_name};
+use fleece_core::agent::{Suit, suit};
+use fleece_core::assistant::billions;
 use fleece_core::machine::Fit;
 use fleece_core::updater;
 use fleece_core::ollama::{Pick, RECOMMENDED, base_name};
@@ -19,7 +21,7 @@ fn window(title: &str) -> egui::Window<'_> {
 }
 
 /// A modal question with buttons (right to left: the last one is the main one).
-fn modal(ctx: &egui::Context, id: &str, heading: &str, body: &str, buttons: &[(&str, bool)]) -> Option<usize> {
+pub fn modal(ctx: &egui::Context, id: &str, heading: &str, body: &str, buttons: &[(&str, bool)]) -> Option<usize> {
     let mut out = None;
     let r = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
         let w = if buttons.len() > 2 { 600.0 } else { 420.0 };
@@ -47,6 +49,7 @@ fn modal(ctx: &egui::Context, id: &str, heading: &str, body: &str, buttons: &[(&
 }
 
 pub fn show(app: &mut FleeceApp, ctx: &egui::Context) {
+    welcome(app, ctx);
     settings(app, ctx);
     models(app, ctx);
     policies(app, ctx);
@@ -55,12 +58,85 @@ pub fn show(app: &mut FleeceApp, ctx: &egui::Context) {
     remove_model(app, ctx);
     update_ollama(app, ctx);
     if app.mode == Mode::Code && app.code.is_some() {
+        crate::agent::dialogs(app, ctx);
+        agent_guide(app, ctx);
         unsaved(app, ctx);
         run_settings(app, ctx);
         quick_open(app, ctx);
         name_ask(app, ctx);
         trash_ask(app, ctx);
         goto_line(app, ctx);
+    }
+}
+
+// ---- first launch --------------------------------------------------------------------------------
+
+/// Shown once: what stays private, when Fleece goes online, and the terms in plain words.
+fn welcome(app: &mut FleeceApp, ctx: &egui::Context) {
+    if app.config.welcome_seen || app.dialogs.policies {
+        return;
+    }
+    let mut policies = None;
+    let mut done = false;
+    let mut offline = app.config.offline;
+    egui::Modal::new(egui::Id::unique("welcome")).show(ctx, |ui| {
+        ui.set_width(540.0);
+        let p = kit::palette(ui.ctx());
+        ui.vertical_centered(|ui| {
+            ui.add_space(6.0);
+            ui.add(egui::Image::new(egui::include_image!("../assets/fleece-256.png")).fit_to_exact_size(Vec2::splat(64.0)));
+            ui.label(kit::display("Welcome to Fleece", 28.0));
+            ui.label(RichText::new("Chat, code, pictures and speech with AI that runs on your own computer.").size(15.0).color(p.muted));
+        });
+        ui.add_space(12.0);
+        let point = |ui: &mut Ui, icon: &str, title: &str, text: &str| {
+            ui.horizontal_top(|ui| {
+                ui.add_space(4.0);
+                ui.label(RichText::new(icon).size(24.0).color(p.accent));
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(title).size(15.0).family(crate::app::bold_family()));
+                    ui.add(egui::Label::new(RichText::new(text).color(kit::mix(p.fg, p.muted, 0.5))).wrap());
+                });
+            });
+            ui.add_space(10.0);
+        };
+        point(ui, icons::SHIELD_CHECK, "Nothing you do here is collected", "Your chats, files, pictures and speech stay on this computer. There are no accounts, tracking or usage reports, and nothing is sent to us, whether Fleece is online or offline.");
+        point(ui, icons::DOWNLOAD_SIMPLE, "The internet is only for downloads", "Fleece goes online when you ask it to: to find or download a model, voices or an update to Ollama. After that, everything runs here, with or without a connection.");
+        point(ui, icons::WARNING_CIRCLE, "Check what AI makes", "It can be wrong, even when it sounds sure. Don't rely on it for medical, legal, financial or safety decisions, and look over code before you run it.");
+        point(ui, icons::SCALES, "Free software, and your work is yours", "Fleece is under the GPL 2.0 or later, with no warranty. We claim nothing you make. Each model has its own license from its makers, which can limit how you use it.");
+        egui::Frame::new().fill(kit::mix(p.popover_bg, p.fg, 0.06)).corner_radius(egui::CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.set_width(420.0);
+                    ui.label(RichText::new("Offline mode").family(crate::app::bold_family()));
+                    ui.add(egui::Label::new(RichText::new("Blocks all of Fleece's internet connections, downloads too. Switch it any time at the top of the window.").color(p.muted)).wrap());
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| kit::shared::toggle(ui, &mut offline));
+            });
+        });
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            for (label, tab) in [("Privacy", crate::policies::Tab::Privacy), ("Terms", crate::policies::Tab::Terms), ("Licenses", crate::policies::Tab::Credits)] {
+                if ui.link(label).clicked() {
+                    policies = Some(tab);
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| done = kit::suggested_button(ui, "Get started").clicked());
+        });
+    });
+    if offline != app.config.offline {
+        app.set_offline(offline);
+    }
+    if let Some(tab) = policies {
+        app.dialogs.policies_tab = tab;
+        app.dialogs.policies = true;
+    }
+    if done {
+        app.config.welcome_seen = true;
+        app.save_config();
     }
 }
 
@@ -95,6 +171,24 @@ fn settings(app: &mut FleeceApp, ctx: &egui::Context) {
     window("Settings").open(&mut open).show(ctx, |ui| {
         ui.set_width(520.0);
         let p = kit::palette(ui.ctx());
+        let mut offline = app.config.offline;
+        setting_row(ui, "Offline mode", "Fleece makes no internet connections. Your chats and files are never sent, on or off", |ui| {
+            kit::shared::toggle(ui, &mut offline);
+        });
+        if offline != app.config.offline {
+            app.set_offline(offline);
+        }
+        let was = (app.config.keep_chats, app.config.keep_code);
+        setting_row(ui, "Keep chats", "Chats are there the next time you open Fleece. Off, all of them are deleted when it closes, also the ones you have now", |ui| {
+            kit::shared::toggle(ui, &mut app.config.keep_chats);
+        });
+        setting_row(ui, "Keep Code history", "Fleece remembers your recent projects and what you chose for them. Off, it forgets them when it closes. The projects' own files always stay", |ui| {
+            kit::shared::toggle(ui, &mut app.config.keep_code);
+        });
+        if was != (app.config.keep_chats, app.config.keep_code) {
+            app.save_config();
+        }
+        ui.add_space(12.0);
         ui.label(kit::display("Ollama", 17.0));
         ui.label(RichText::new("Where Fleece finds your models.").color(p.muted));
         ui.horizontal(|ui| {
@@ -231,6 +325,112 @@ fn download_row(app: &mut FleeceApp, ui: &mut Ui, row: Row) {
             }
         });
     });
+}
+
+/// Models worth downloading for the agent, by how well they did in tests.
+const AGENT_PICKS: &[&str] = &["gpt-oss:20b", "qwen3-coder:30b", "nemotron-3-nano:30b", "qwen3-coder-next"];
+
+/// Which models can be an agent: shown before the first job, and from the empty panel.
+pub fn agent_guide(app: &mut FleeceApp, ctx: &egui::Context) {
+    let Some(request) = app.code().agent.guide.clone() else { return };
+    app.read_capabilities();
+    let p = kit::palette(ctx);
+    let here = app.ollama_is_here();
+    let current = app.code().ai.model.clone();
+    let caps = app.caps.lock().unwrap().clone();
+    let mut installed: Vec<(String, Option<Suit>)> = app
+        .models
+        .iter()
+        .map(|m| {
+            let size = app.details.get(m).and_then(|d| billions(&d.parameter_size));
+            (m.clone(), caps.get(m).map(|c| suit(m, c, size)))
+        })
+        .collect();
+    installed.sort_by(|a, b| (a.1.unwrap_or(Suit::No), &a.0).cmp(&(b.1.unwrap_or(Suit::No), &b.0)));
+    let (mut pick, mut close, mut start) = (None, false, false);
+    let r = egui::Modal::new(egui::Id::unique("agent-guide")).show(ctx, |ui| {
+        ui.set_width(560.0);
+        ui.label(kit::display("Which models can be an agent?", 20.0));
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new("The agent plans, edits files, runs things and fixes mistakes, one step after another. That takes a model that can use tools, and a bigger one does far better. Everything runs on your computer.").color(p.muted)).wrap());
+        ui.add_space(10.0);
+        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 300.0).max(160.0)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Your models").strong());
+            for (m, suit) in &installed {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(32.0);
+                    ui.label(display_name(m)).on_hover_text(m);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if *m == current {
+                            ui.add_enabled(false, egui::Button::new("In use"));
+                        } else if ui.add_enabled(*suit != Some(Suit::No), egui::Button::new("Use this")).clicked() {
+                            pick = Some(m.clone());
+                        }
+                        match suit {
+                            Some(s) => {
+                                let base = [Color32::from_rgb(0x3f, 0xa3, 0x5c), Color32::from_rgb(0xc7, 0x8a, 0x1e), Color32::from_rgb(0xc4, 0x4f, 0x43), p.muted][*s as usize];
+                                ui.label(RichText::new(s.label()).size(12.5).color(kit::mix(base, p.fg, 0.35))).on_hover_text(s.about());
+                            }
+                            None => {
+                                ui.label(RichText::new("Checking…").size(12.5).color(p.muted));
+                            }
+                        }
+                    });
+                });
+            }
+            if installed.is_empty() {
+                ui.label(RichText::new("None yet.").color(p.muted));
+            }
+            ui.add_space(4.0);
+            for s in [Suit::Good, Suit::Small, Suit::Weak, Suit::No] {
+                if installed.iter().any(|i| i.1 == Some(s)) {
+                    ui.add(egui::Label::new(RichText::new(format!("{}: {}", s.label(), s.about())).size(12.5).color(p.muted)).wrap());
+                }
+            }
+            let picks: Vec<Pick> = AGENT_PICKS.iter().filter_map(|n| RECOMMENDED.iter().find(|r| r.name == *n)).filter(|r| !app.models.iter().any(|m| base_name(m) == r.name)).copied().collect();
+            let fits = |app: &FleeceApp, r: &Pick| here.then(|| app.machine.fit(r.size, r.mixture)).flatten();
+            let picks: Vec<Pick> = picks.into_iter().filter(|r| fits(app, r) != Some(Fit::TooBig)).collect();
+            ui.add_space(10.0);
+            if picks.is_empty() {
+                if !installed.iter().any(|i| i.1 == Some(Suit::Good)) {
+                    ui.add(egui::Label::new(RichText::new("The models that do this well are too big for this computer. Keep the jobs small, and check each result.").color(p.muted)).wrap());
+                }
+            } else {
+                ui.label(RichText::new("Better ones for this computer").strong());
+                for r in picks {
+                    let fit = fits(app, &r);
+                    download_row(app, ui, Row { name: r.name, title: r.name, blurb: r.blurb, size: Some(r.size), fit, best: false, installed: false });
+                }
+            }
+        });
+        ui.add_space(12.0);
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            if request.is_empty() {
+                close = kit::suggested_button(ui, "Close").clicked();
+            } else {
+                let ready = installed.iter().any(|i| i.0 == current && i.1.is_some_and(|s| s != Suit::No));
+                ui.add_enabled_ui(ready, |ui| start = kit::suggested_button(ui, &format!("Start with {}", display_name(&current))).clicked());
+                close = ui.button("Not now").clicked();
+            }
+        });
+    });
+    if let Some(m) = pick {
+        app.pick_code_model(&m);
+    }
+    if start {
+        app.config.agent_guide_seen = true;
+        app.save_config();
+        app.code().agent.guide = None;
+        app.agent_ask(&request);
+    } else if close || r.should_close() {
+        let ws = app.code();
+        ws.agent.guide = None;
+        // Nothing typed is lost.
+        if ws.ai.input.is_empty() {
+            ws.ai.input = request;
+        }
+    }
 }
 
 /// The strongest suggested model that runs well and leaves half the memory for other things.

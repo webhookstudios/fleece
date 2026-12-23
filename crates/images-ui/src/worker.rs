@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use images_core::engine::{Engine, Outcome, Request, Step};
+use images_core::faces;
 use images_core::store::{Picture, without_notes};
 
 pub struct Job {
@@ -47,6 +48,8 @@ pub fn spawn(ctx: egui::Context, data: PathBuf) -> (Sender<Command>, Receiver<Ev
     let (events, rx) = channel::<Event>();
     std::thread::spawn(move || {
         let mut engine: Option<Engine> = None;
+        // The smallest enlarged picture, in pixels, that didn't fit the graphics card.
+        let mut too_big = u64::MAX;
         let send = |e: Event| {
             let _ = events.send(e);
             ctx.request_repaint();
@@ -55,7 +58,7 @@ pub fn spawn(ctx: egui::Context, data: PathBuf) -> (Sender<Command>, Receiver<Ev
             match command {
                 Command::Unload => engine = None,
                 Command::Make(job) => {
-                    let result = make(&mut engine, &data, &job, &send);
+                    let result = make(&mut engine, &mut too_big, &data, &job, &send);
                     if result.is_err() {
                         engine = None; // start afresh next time
                     }
@@ -69,7 +72,7 @@ pub fn spawn(ctx: egui::Context, data: PathBuf) -> (Sender<Command>, Receiver<Ev
 }
 
 fn start<'a>(engine: &'a mut Option<Engine>, data: &Path, job: &Job, lean: bool, send: &impl Fn(Event)) -> Result<&'a mut Engine, String> {
-    if engine.as_mut().is_some_and(|e| !e.alive() || e.model != job.model || e.adapter != job.adapter() || job.lean && !e.lean) {
+    if engine.as_mut().is_some_and(|e| !e.alive() || e.model != job.model || e.adapter != job.adapter() || lean && !e.lean) {
         *engine = None;
     }
     if engine.is_none() {
@@ -82,16 +85,18 @@ fn start<'a>(engine: &'a mut Option<Engine>, data: &Path, job: &Job, lean: bool,
     Ok(engine.as_mut().expect("just started"))
 }
 
-fn make(engine: &mut Option<Engine>, data: &Path, job: &Job, send: &impl Fn(Event)) -> Result<(), String> {
+fn make(engine: &mut Option<Engine>, too_big: &mut u64, data: &Path, job: &Job, send: &impl Fn(Event)) -> Result<(), String> {
     if let Some(model) = &job.unload_ai {
         images_core::ai::unload_local(model);
     }
     let mut failures = 0;
-    // A new job tries the faster way again: whatever filled the card may be gone.
-    if !job.lean && engine.as_ref().is_some_and(|e| e.lean) {
+    // A new job tries the faster way again: whatever filled the card may be gone. Large sizes
+    // that didn't fit before won't now, and finding out again costs minutes.
+    let enlarged = |r: &Request| r.enlarge.map(|(w, h)| w as u64 * h as u64);
+    let mut lean = job.lean || job.requests.iter().filter_map(enlarged).any(|n| n >= *too_big);
+    if !lean && engine.as_ref().is_some_and(|e| e.lean) {
         *engine = None;
     }
-    let mut lean = job.lean;
     for (picture, req) in job.requests.iter().enumerate() {
         if job.cancel.load(Ordering::Relaxed) {
             break;
@@ -100,6 +105,7 @@ fn make(engine: &mut Option<Engine>, data: &Path, job: &Job, send: &impl Fn(Even
         if matches!(result, Ok(Outcome::Crowded)) {
             *engine = None;
             lean = true;
+            *too_big = enlarged(req).unwrap_or(u64::MAX).min(*too_big);
             result = start(engine, data, job, lean, send)?.generate(req, &job.cancel, |step| send(Event::Step { picture, step }));
         }
         let png = match result {
@@ -117,14 +123,23 @@ fn make(engine: &mut Option<Engine>, data: &Path, job: &Job, send: &impl Fn(Even
             }
         };
         failures = 0;
+        // If this fails or is stopped, the picture is kept as it was made.
+        let png = match engine.as_mut().filter(|_| req.mend_faces > 0) {
+            Some(e) => faces::mend(e, &png, req, &job.cancel, |n, of, step| {
+                let stage = if step.total > 0 { format!("face {} of {of}", n + 1) } else { "face".into() };
+                send(Event::Step { picture, step: Step { stage, ..step } });
+            })
+            .unwrap_or(png),
+            None => png,
+        };
         let made = Picture {
             id: images_core::random_u64(),
             png: Arc::new(without_notes(&png)),
             saved: None,
             prompt: req.prompt.clone(),
             negative: req.negative.clone(),
-            width: req.width,
-            height: req.height,
+            width: req.size().0,
+            height: req.size().1,
             steps: req.steps,
             guidance: req.guidance,
             seed: req.seed,

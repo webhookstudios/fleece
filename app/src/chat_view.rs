@@ -2,6 +2,7 @@
 //! Also the pieces both modes share: the Chat/Code switch, the main menu, the banner and toasts.
 
 use egui::{Align, Color32, CornerRadius, FontId, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use fleece_core::files::{self, Attached};
 use fleece_core::hub::display_name;
 use sedge_kit::{self as kit, icons};
 
@@ -52,22 +53,38 @@ pub fn window(app: &mut FleeceApp, ui: &mut Ui) {
 /// the main menu). `extra` draws right-to-left, before the menu.
 pub fn header_end(app: &mut FleeceApp, ui: &mut Ui, extra: impl FnOnce(&mut FleeceApp, &mut Ui)) {
     let rect = ui.max_rect();
-    let center = egui::Rect::from_center_size(rect.center(), Vec2::new(264.0, 34.0));
+    let center = egui::Rect::from_center_size(rect.center(), Vec2::new(348.0, 34.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(center), |ui| mode_switch(app, ui));
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let menu = kit::icon_button(ui, icons::LIST, "Main menu");
         main_menu(app, &menu);
+        offline_switch(app, ui);
         extra(app, ui);
     });
+}
+
+/// On or off the internet, one click away in every tab.
+fn offline_switch(app: &mut FleeceApp, ui: &mut Ui) {
+    let p = kit::palette(ui.ctx());
+    let on = app.config.offline;
+    let clicked = if on {
+        let b = egui::Button::new(RichText::new(format!("{}  Offline", icons::WIFI_SLASH)).color(p.fg)).fill(kit::mix(p.view_bg, p.accent_bg, 0.45)).corner_radius(CornerRadius::same(9)).min_size(Vec2::new(0.0, 30.0));
+        ui.add(b).on_hover_text("Offline mode is on: Fleece makes no internet connections. Click to turn it off.").clicked()
+    } else {
+        kit::icon_button(ui, icons::WIFI_HIGH, "Online, only for downloads and lookups you ask for.\nYour chats, files, pictures and speech are never sent.\nClick for Offline mode.").clicked()
+    };
+    if clicked {
+        app.set_offline(!on);
+    }
 }
 
 fn mode_switch(app: &mut FleeceApp, ui: &mut Ui) {
     let p = kit::palette(ui.ctx());
     let rect = ui.max_rect();
     ui.painter().rect_filled(rect, CornerRadius::same(10), kit::mix(p.view_bg, p.fg, if p.dark { 0.08 } else { 0.07 }));
-    let third = rect.width() / 3.0;
-    for (i, (mode, label, tip)) in [(Mode::Chat, "Chat", "Chat with a model"), (Mode::Code, "Code", "Edit and run code with the assistant beside you"), (Mode::Images, "Images", "Make pictures from words on this computer")].into_iter().enumerate() {
-        let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * third, 0.0), Vec2::new(third, rect.height())).shrink(3.0);
+    let part = rect.width() / 4.0;
+    for (i, (mode, label, tip)) in [(Mode::Chat, "Chat", "Chat with a model"), (Mode::Code, "Code", "Edit and run code with the assistant beside you"), (Mode::Images, "Images", "Make pictures from words on this computer"), (Mode::Speech, "Speech", "Turn words into natural speech on this computer")].into_iter().enumerate() {
+        let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * part, 0.0), Vec2::new(part, rect.height())).shrink(3.0);
         let resp = ui.interact(r, ui.scope_id().with(label), Sense::click()).on_hover_text(tip);
         let on = app.mode == mode;
         if on {
@@ -102,7 +119,7 @@ fn main_menu(app: &mut FleeceApp, button: &egui::Response) {
                 app.new_chat();
                 ui.close();
             }
-        } else {
+        } else if app.mode == Mode::Code {
             crate::code_view::menu_items(app, ui);
         }
         if ui.button(format!("{}  Get models…", icons::DOWNLOAD_SIMPLE)).clicked() {
@@ -278,7 +295,7 @@ fn welcome(app: &mut FleeceApp, ui: &mut Ui) {
             let part = if hour < 12 { "morning" } else if hour < 18 { "afternoon" } else { "evening" };
             ui.label(kit::display(format!("Good {part}"), 34.0));
             ui.add_space(2.0);
-            ui.label(RichText::new("Your models run on this computer. Nothing leaves it.").size(15.0).color(p.muted));
+            ui.label(RichText::new("Your models run on this computer. What you type and add stays here.").size(15.0).color(p.muted));
         });
         ui.add_space(22.0);
         composer(app, ui, 3);
@@ -307,7 +324,7 @@ fn welcome(app: &mut FleeceApp, ui: &mut Ui) {
 
 fn conversation(app: &mut FleeceApp, ui: &mut Ui) {
     let p = kit::palette(ui.ctx());
-    let dock_h = 130.0;
+    let dock_h = if app.attached.is_empty() && app.attaching == 0 { 130.0 } else { 238.0 };
     let mut click = None;
     let mut regen = false;
     egui::ScrollArea::vertical()
@@ -323,6 +340,7 @@ fn conversation(app: &mut FleeceApp, ui: &mut Ui) {
                 for i in 0..n {
                     let m = app.chat.messages[i].clone();
                     if m.role == "user" {
+                        sent_files(app, ui, i, &m.files);
                         user_bubble(ui, &m.content, 0.75);
                     } else {
                         let live = app.live.is_some() && i == n - 1;
@@ -348,6 +366,127 @@ fn conversation(app: &mut FleeceApp, ui: &mut Ui) {
     let _ = p;
 }
 
+/// A small picture of an attached picture.
+fn thumb(app: &mut FleeceApp, ui: &mut Ui, f: &Attached, most: Vec2) -> Option<egui::Response> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    f.picture.hash(&mut h);
+    let key = h.finish();
+    if !app.pictures.contains_key(&key) {
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(&f.picture).ok()?;
+        let img = image::load_from_memory(&bytes).ok()?.thumbnail(640, 640).to_rgba8();
+        let img = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img);
+        app.pictures.insert(key, ui.ctx().load_texture("attached", img, egui::TextureOptions::LINEAR));
+    }
+    let t = &app.pictures[&key];
+    let size = t.resolution_vec2();
+    let size = size * (most.x / size.x).min(most.y / size.y).min(1.0);
+    Some(ui.add(egui::Image::new((t.id(), size)).corner_radius(CornerRadius::same(12)).alt_text(&f.name)).on_hover_text(&f.name))
+}
+
+fn file_chip(ui: &mut Ui, name: &str, removable: bool) -> bool {
+    let p = kit::palette(ui.ctx());
+    let short: String = if name.chars().count() > 34 { name.chars().take(32).collect::<String>() + "…" } else { name.into() };
+    let words = ui.painter().layout_no_wrap(short, egui::TextStyle::Button.resolve(ui.style()), p.fg);
+    let size = Vec2::new(words.size().x + if removable { 64.0 } else { 44.0 }, 34.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.interact(rect, ui.scope_id().with(("file", rect.left() as i32, rect.top() as i32)), egui::Sense::hover()).on_hover_text(name);
+    ui.painter().rect_filled(rect, CornerRadius::same(10), kit::mix(p.view_bg, p.fg, 0.08));
+    ui.painter().text(rect.left_center() + Vec2::new(10.0, 0.0), egui::Align2::LEFT_CENTER, icons::FILE_TEXT, FontId::proportional(17.0), p.muted);
+    ui.painter().galley(egui::pos2(rect.left() + 33.0, rect.center().y - words.size().y / 2.0), words, p.fg);
+    if !removable {
+        return false;
+    }
+    let at = egui::Rect::from_center_size(rect.right_center() - Vec2::new(17.0, 0.0), Vec2::splat(24.0));
+    let x = ui.interact(at, ui.scope_id().with(("remove file", rect.left() as i32, rect.top() as i32)), Sense::click()).on_hover_text("Remove");
+    ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, icons::X, FontId::proportional(13.0), if x.hovered() { p.fg } else { p.muted });
+    x.clicked()
+}
+
+/// The files that went with a message, above it.
+fn sent_files(app: &mut FleeceApp, ui: &mut Ui, message: usize, files: &[Attached]) {
+    if files.is_empty() {
+        return;
+    }
+    ui.push_id(("files", message), |ui| {
+        ui.with_layout(Layout::top_down(Align::Max), |ui| {
+            for f in files {
+                if f.is_picture() {
+                    thumb(app, ui, f, Vec2::new(320.0, 240.0));
+                } else {
+                    let name = if f.is_gone() { format!("{} (not kept)", f.name) } else { f.name.clone() };
+                    file_chip(ui, &name, false);
+                }
+            }
+        });
+    });
+    ui.add_space(6.0);
+}
+
+/// The files waiting in the message box, and a way out when the model can't see pictures.
+fn waiting_files(app: &mut FleeceApp, ui: &mut Ui) {
+    if app.attached.is_empty() && app.attaching == 0 {
+        return;
+    }
+    let p = kit::palette(ui.ctx());
+    let mut remove = None;
+    ui.horizontal_wrapped(|ui| {
+        for (i, f) in app.attached.clone().iter().enumerate() {
+            if f.is_picture() {
+                if let Some(r) = thumb(app, ui, f, Vec2::splat(64.0)) {
+                    let at = egui::Rect::from_center_size(r.rect.right_top() + Vec2::new(-10.0, 10.0), Vec2::splat(20.0));
+                    let x = ui.interact(at, ui.scope_id().with(("remove", i)), Sense::click()).on_hover_text("Remove");
+                    ui.painter().circle_filled(at.center(), 10.0, if x.hovered() { Color32::BLACK } else { Color32::from_black_alpha(170) });
+                    ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, icons::X, FontId::proportional(11.0), Color32::WHITE);
+                    if x.clicked() {
+                        remove = Some(i);
+                    }
+                }
+            } else if file_chip(ui, &f.name, true) {
+                remove = Some(i);
+            }
+        }
+        if app.attaching > 0 {
+            ui.add(egui::Spinner::new().size(16.0).color(p.muted));
+            ui.label(RichText::new("Reading…").color(p.muted));
+        }
+    });
+    if let Some(i) = remove {
+        app.attached.remove(i);
+    }
+    let model = app.current_model();
+    if app.attached.iter().any(|f| f.is_picture()) && app.sees(&model) == Some(false) {
+        let other = app.models.iter().find(|m| app.sees(m) == Some(true)).cloned();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!("{}  {} can't see pictures.", icons::EYE_SLASH, display_name(&model)));
+            match other {
+                Some(m) => {
+                    if ui.button(format!("Use {}", display_name(&m))).clicked() {
+                        app.pick_model(&m);
+                    }
+                }
+                None => {
+                    if ui.button("Get one that can").on_hover_text("Look for \"it can read images\" in the list").clicked() {
+                        app.dialogs.models = Some(false);
+                    }
+                }
+            }
+        });
+    }
+    ui.add_space(6.0);
+}
+
+fn attach_button(app: &mut FleeceApp, ui: &mut Ui) {
+    if kit::icon_button(ui, icons::PAPERCLIP, "Add files or pictures. They stay on this computer.\nPictures are forgotten when Fleece closes.").clicked() {
+        let all: Vec<&str> = files::PICTURES.iter().chain(files::DOCUMENTS).copied().collect();
+        let picked = rfd::FileDialog::new().add_filter("Pictures and documents", &all).add_filter("All files", &["*"]).pick_files();
+        for path in picked.into_iter().flatten() {
+            app.attach(path);
+        }
+    }
+}
+
 pub fn user_bubble(ui: &mut Ui, text: &str, max: f32) {
     let p = kit::palette(ui.ctx());
     ui.with_layout(Layout::top_down(Align::Max), |ui| {
@@ -357,7 +496,9 @@ pub fn user_bubble(ui: &mut Ui, text: &str, max: f32) {
             .corner_radius(CornerRadius::same(18))
             .inner_margin(Margin::symmetric(16, 10))
             .show(ui, |ui| {
-                ui.set_max_width(w);
+                // As wide as its words, up to the limit.
+                let text_w = ui.painter().layout(text.to_string(), FontId::proportional(15.0), p.fg, w).size().x;
+                ui.set_max_width((text_w + 2.0).min(w));
                 ui.style_mut().interaction.selectable_labels = true;
                 ui.with_layout(Layout::top_down(Align::Min), |ui| ui.add(egui::Label::new(RichText::new(text).size(15.0)).wrap()));
             });
@@ -439,6 +580,7 @@ fn composer(app: &mut FleeceApp, ui: &mut Ui, rows: usize) {
         .inner_margin(Margin { left: 18, right: 12, top: 12, bottom: 10 })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            waiting_files(app, ui);
             let edit = egui::TextEdit::multiline(&mut app.composer)
                 .id(id)
                 .hint_text("Message Fleece…")
@@ -454,6 +596,7 @@ fn composer(app: &mut FleeceApp, ui: &mut Ui, rows: usize) {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
+                attach_button(app, ui);
                 model_picker(app, ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let (icon, tip) = if app.live.is_some() { (icons::STOP, "Stop") } else { (icons::ARROW_UP, "Send") };

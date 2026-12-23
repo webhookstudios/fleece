@@ -71,6 +71,28 @@ enum Frame {
     Table { head: Vec<Vec<Span>>, rows: Vec<Vec<Vec<Span>>>, in_head: bool, row: Vec<Vec<Span>> },
 }
 
+/// "<br>", in any of its spellings.
+fn is_break(html: &str) -> bool {
+    let tag = html.trim().to_ascii_lowercase();
+    tag.strip_prefix("<br").is_some_and(|rest| matches!(rest.trim(), ">" | "/>"))
+}
+
+/// Swaps hyphens and spaces the fonts don't have for the everyday ones, and drops marks that
+/// are never seen. Only for prose: code is shown exactly as written.
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\u{fe0e}' | '\u{fe0f}' | '\u{20e3}'))
+        .map(|c| match c {
+            '\u{2010}'..='\u{2012}' => '-',
+            '\u{2015}' => '—',
+            '✓' => '✔',
+            '✗' | '✘' => '✖',
+            '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' => ' ',
+            c => c,
+        })
+        .collect()
+}
+
 pub fn parse(text: &str) -> Vec<Block> {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
@@ -225,10 +247,12 @@ pub fn parse(text: &str) -> Vec<Block> {
                 }
                 _ => {}
             },
-            Event::Text(t) => add(&mut spans, &style, &t, false),
+            Event::Text(t) => add(&mut spans, &style, &plain(&t), false),
             Event::Code(t) => add(&mut spans, &style, &t, true),
             Event::SoftBreak => add(&mut spans, &style, " ", false),
             Event::HardBreak => add(&mut spans, &style, "\n", false),
+            // Models use these for a new line, mostly inside tables.
+            Event::Html(t) | Event::InlineHtml(t) if is_break(&t) => add(&mut spans, &style, "\n", false),
             Event::Html(t) | Event::InlineHtml(t) => add(&mut spans, &style, &t, false),
             Event::Rule => {
                 flush(&mut stack, &mut spans);
@@ -463,25 +487,93 @@ fn block(ui: &mut Ui, b: &Block, id: egui::Id, copied: &mut Option<(egui::Id, In
             });
         }
         Block::Table { head, rows } => {
-            egui::ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).show(ui, |ui| {
-                egui::Frame::new().stroke(Stroke::new(1.0, p.line)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(2)).show(ui, |ui| {
-                    egui::Grid::new(id.with("grid")).striped(true).spacing(Vec2::new(18.0, 8.0)).min_col_width(40.0).show(ui, |ui| {
-                        for cell in head {
-                            ui.set_max_width(320.0);
-                            text(ui, cell, 14.0, true, false, out);
-                        }
-                        ui.end_row();
-                        for row in rows {
-                            for cell in row {
-                                text(ui, cell, 14.0, false, false, out);
-                            }
-                            ui.end_row();
-                        }
-                    });
-                });
-            });
+            egui::ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).show(ui, |ui| table(ui, head, rows, out));
         }
     }
+}
+
+const CELL: f32 = 14.0;
+const PAD: Vec2 = Vec2::new(10.0, 7.0);
+
+/// Widths for columns whose text needs (longest word, whole line), to fill at most `room`.
+/// Short columns get all they need and long ones share the rest. When even the longest words
+/// don't fit, the columns keep those and the table scrolls sideways.
+fn column_widths(needs: &[(f32, f32)], room: f32) -> Vec<f32> {
+    let full: f32 = needs.iter().map(|n| n.1).sum();
+    let least: f32 = needs.iter().map(|n| n.0).sum();
+    if full <= room {
+        return needs.iter().map(|n| n.1).collect();
+    }
+    if least >= room {
+        return needs.iter().map(|n| n.0).collect();
+    }
+    // Raise one shared limit until the room is used up.
+    let (mut low, mut high) = (0.0, room);
+    for _ in 0..24 {
+        let limit = (low + high) / 2.0;
+        let used: f32 = needs.iter().map(|n| n.1.min(limit).max(n.0)).sum();
+        if used > room { high = limit } else { low = limit }
+    }
+    needs.iter().map(|n| n.1.min(low).max(n.0)).collect()
+}
+
+fn table(ui: &mut Ui, head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], out: &mut Option<Click>) {
+    let p = kit::palette(ui.ctx());
+    let columns = rows.iter().map(Vec::len).chain([head.len()]).max().unwrap_or(0);
+    if columns == 0 {
+        return;
+    }
+    let measure = |ui: &Ui, cell: &[Span], bold: bool, width: f32| {
+        let mut job = inline_job(ui, cell, CELL, bold, &mut Vec::new());
+        job.wrap.max_width = width;
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let all = || std::iter::once((head, true)).chain(rows.iter().map(|r| (r.as_slice(), false)));
+    let mut needs = vec![(24.0f32, 24.0f32); columns];
+    for (row, bold) in all() {
+        for (cell, need) in row.iter().zip(&mut needs) {
+            let galley = measure(ui, cell, bold, f32::INFINITY);
+            let mut word = 0.0f32;
+            for line in &galley.rows {
+                let mut from = None;
+                for g in &line.row.glyphs {
+                    if g.chr.is_whitespace() {
+                        from = None;
+                    } else {
+                        word = word.max(g.pos.x + g.advance_width - *from.get_or_insert(g.pos.x));
+                    }
+                }
+            }
+            // A very long word, such as a web address, may be broken.
+            need.0 = need.0.max(word.min(220.0).ceil() + 1.0);
+            need.1 = need.1.max(galley.size().x.ceil() + 1.0).max(need.0);
+        }
+    }
+    let widths = column_widths(&needs, ui.available_width() - columns as f32 * PAD.x * 2.0 - 2.0);
+    let total = widths.iter().sum::<f32>() + columns as f32 * PAD.x * 2.0;
+    egui::Frame::new().stroke(Stroke::new(1.0, p.line)).corner_radius(CornerRadius::same(8)).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.vertical(|ui| {
+            for (n, (row, bold)) in all().enumerate() {
+                let height = row.iter().zip(&widths).map(|(cell, w)| measure(ui, cell, bold, *w).size().y).fold(CELL * 1.5, f32::max);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(total, height + PAD.y * 2.0), Sense::hover());
+                if !ui.is_rect_visible(rect) {
+                    continue;
+                }
+                if n > 0 {
+                    ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(1.0, kit::mix(p.line, p.view_bg, if n == 1 { 0.0 } else { 0.5 })));
+                }
+                let mut x = rect.left();
+                for (cell, w) in row.iter().zip(&widths) {
+                    let inner = egui::Rect::from_min_size(egui::pos2(x + PAD.x, rect.top() + PAD.y), Vec2::new(*w, height));
+                    // Not a scope: that would move the next row up to the end of this cell.
+                    let mut child = ui.new_child(egui::UiBuilder::new().id_salt((n, x as i32)).max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
+                    text(&mut child, cell, CELL, bold, false, out);
+                    x += w + PAD.x * 2.0;
+                }
+            }
+        });
+    });
 }
 
 /// A code block: a header with the language, Open in Code mode and Copy, then the code.
@@ -534,5 +626,24 @@ mod tests {
         // Unfinished, while streaming.
         let b = parse("Here:\n```rust\nfn main() {");
         assert!(matches!(&b[1], Block::Code { code, .. } if code.starts_with("fn main")));
+    }
+
+    #[test]
+    fn breaks_and_odd_characters() {
+        let b = parse("| a | b |\n|---|---|\n| K\u{2011}12 | one<br>two<BR />three |\n\n`a\u{2011}b` 5\u{202f}min\u{200b}");
+        let words = |spans: &[Span]| spans.iter().map(|s| s.text.as_str()).collect::<String>();
+        assert!(matches!(&b[0], Block::Table { rows, .. } if words(&rows[0][0]) == "K-12" && words(&rows[0][1]) == "one\ntwo\nthree"));
+        // Code keeps every character.
+        assert!(matches!(&b[1], Block::Para(s) if words(s) == "a\u{2011}b 5 min"));
+    }
+
+    #[test]
+    fn widths_fill_the_room() {
+        assert_eq!(column_widths(&[(20.0, 50.0), (30.0, 60.0)], 500.0), [50.0, 60.0]);
+        let w = column_widths(&[(40.0, 60.0), (60.0, 900.0), (50.0, 700.0)], 600.0);
+        assert!((w.iter().sum::<f32>() - 600.0).abs() < 1.0, "{w:?}");
+        assert!((w[0] - 60.0).abs() < 1.0 && w[1] > 200.0 && w[2] > 200.0, "{w:?}");
+        // Too many columns: the longest words still fit, and the table scrolls.
+        assert_eq!(column_widths(&[(90.0, 300.0); 8], 400.0), [90.0; 8]);
     }
 }

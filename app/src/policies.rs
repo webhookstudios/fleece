@@ -24,34 +24,45 @@ struct Section {
 const PRIVACY: &[Section] = &[
     Section {
         heading: "The short version",
-        body: &["Fleece has no accounts, no ads, no analytics and no tracking. Your chats, your code and your questions stay on your computer. Nothing is sent to webhookstudios."],
+        body: &["Fleece has no accounts, no ads, no analytics and no tracking. Your chats, code, files, pictures and speech stay on your computer. Nothing is sent to webhookstudios, whether Fleece is online or in Offline mode."],
     },
     Section {
         heading: "What Fleece keeps on your computer",
         body: &[
-            "• Your chats, one file each, in Fleece's data folder (chats).",
+            "• Your chats, one file each, in Fleece's data folder (chats). The words of documents you add are saved with the chat. Pictures never are: only their names, and Fleece forgets the rest when it closes.",
             "• Your settings, recent projects and Run settings (config.json in Fleece's settings folder).",
             "• Files you save in Code mode, where you choose to save them.",
             "• In Images: the models and image engine you download, and your settings. Descriptions and pictures are kept only while Fleece is open, unless you save a picture.",
+            "• In Speech: the voices you download, and which one you picked. Text and speech are kept only while Fleece is open, unless you save them.",
+            "• In Code, your recent projects and choices for them. While Fleece is open, also copies of a project's files, so the agent's work can be undone. They are deleted when it closes.",
+            "• In Settings, turn off Keep chats to delete all chats every time Fleece closes, or Keep Code history to forget recent projects.",
             "You can delete any of these at any time. Removing Fleece does not delete them on its own.",
         ],
     },
     Section {
         heading: "Who Fleece talks to, and why",
         body: &[
-            "• Ollama, at the address in Settings (on this computer by default, 127.0.0.1:11434). Your messages, and in Code mode the open file or the lines you selected, go to Ollama so a model can answer. If you change the address to another computer, they go there instead.",
+            "• Ollama, at the address in Settings (on this computer by default, 127.0.0.1:11434). Your messages, the files and pictures you add in Chat, and the project files used in Code go to Ollama so a model can answer. Models that run on Ollama's own servers are left out. If you change the address to another computer, they go there instead.",
             "• When you download a model, Ollama fetches it from its own model library, or from Hugging Face if you found it there. Fleece only asks Ollama to do it.",
             "• Hugging Face (huggingface.co), only when you search it or open a model's sizes in Get models. It receives the words you searched for and, as any website does, your internet address. Your chats and files are never sent.",
             "• GitHub (github.com), only when you press Check for updates, to see the newest version of Ollama, and ollama.com when you update Ollama from Fleece. Fleece runs Ollama's own installer and never updates it without asking.",
             "• The live preview in Code mode is served on 127.0.0.1 only, so other computers can't see it. It opens in your own web browser.",
             "• In Images, only when you download: GitHub for the image engine and Hugging Face for the models. Descriptions and pictures are made on this computer and never sent.",
+            "• In Speech, only when you download the voices: Hugging Face.",
             "• Links you click in an answer open in your web browser.",
             "Fleece itself sends nothing anywhere else.",
         ],
     },
     Section {
+        heading: "Offline mode",
+        body: &[
+            "Offline mode blocks every internet connection Fleece makes, downloads too. Chat, Code, Images and Speech keep working with what is already on your computer.",
+            "It covers Fleece itself. Ollama is a separate program that may connect on its own, for example to look for updates, and programs you run in Code can use the internet. In Offline mode the agent asks before every command. Links still open in your web browser.",
+        ],
+    },
+    Section {
         heading: "Running code",
-        body: &["Run and the output panel start programs on your computer with your permissions, the same as typing the command yourself. Read changes the assistant suggests before you apply or run them."],
+        body: &["Run and the output panel start programs on your computer with your permissions, the same as typing the command yourself. Read changes the assistant suggests before you apply or run them. The agent does the same work by itself, and asks first as often as you choose. With Hands-free it doesn't ask."],
     },
     Section {
         heading: "Children",
@@ -75,6 +86,10 @@ const TERMS: &[Section] = &[
     Section {
         heading: "Answers can be wrong",
         body: &["AI models make mistakes, sometimes confidently. Check what they say before relying on it, and don't use them for medical, legal, financial or safety decisions. Each model has its own license and terms from its makers, which apply when you download and use it."],
+    },
+    Section {
+        heading: "What you make",
+        body: &["webhookstudios claims no rights in what you make with Fleece. You are responsible for how you use it, including having the right to use the words, files and pictures you put in, and not passing off made speech or pictures as a real person's. A model's license can add limits of its own."],
     },
     Section {
         heading: "Ollama",
@@ -103,6 +118,21 @@ const CREDITS: &[Section] = &[
         ],
     },
     Section {
+        heading: "Finding faces",
+        body: &["• YuNet, © 2020 Shiqi Yu (MIT): finds the faces Images draws again."],
+    },
+    Section {
+        heading: "Speech",
+        body: &[
+            "• Kokoro-82M, by hexgrad (Apache-2.0): the voices, in the ONNX version by the onnx-community.",
+            "• Kokoro was trained in part on recordings shared under Creative Commons Attribution: Koniwa (CC BY 3.0) and the SIWIS French Speech Synthesis Database (CC BY 4.0).",
+            "• Misaki by hexgrad (Apache-2.0) and misaki-rs (MIT): how words are said.",
+            "• The CMU Pronouncing Dictionary, © 1993-2015 Carnegie Mellon University. All rights reserved. Used under its BSD-style license; its text ships with Fleece's source code. It is provided “as is”, without any warranty.",
+            "• RTen (MIT or Apache-2.0): running the voices and the face finder.",
+            "• rodio and cpal (MIT or Apache-2.0): playing sound. shine-rs (LGPL-2.0): making MP3 files.",
+        ],
+    },
+    Section {
         heading: "Open-source libraries",
         body: &[
             "Fleece is built with these projects, among others. Thank you to everyone who works on them.",
@@ -112,6 +142,7 @@ const CREDITS: &[Section] = &[
             "• similar (Apache-2.0): showing changes.",
             "• ureq (MIT or Apache-2.0), rustls (Apache-2.0, ISC or MIT): connections.",
             "• rfd (MIT): the system's file and folder pickers.",
+            "• pdf-extract (MIT) and zip (MIT): reading files you add to a chat.",
             "• trash (MIT): moving files to the trash.",
             "• regex, serde, chrono, open, dirs and sysinfo (MIT or Apache-2.0).",
             "The full license texts ship with Fleece's source code.",

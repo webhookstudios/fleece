@@ -44,7 +44,7 @@ License: OFL-1.1
 
 Files: libraries (built into the program)
 Copyright: their authors
-License: MIT, Apache-2.0
+License: MIT, Apache-2.0, LGPL-2.0, BSD-2-Clause
  Fleece's Credits window (Policies > Credits) lists them.
 EOT
 chmod 644 "$STAGE/usr/share/doc/$PKG/copyright"
@@ -59,12 +59,12 @@ Version: $VERSION
 Architecture: $ARCH
 Maintainer: webhookstudios <354619278+webhookstudios@users.noreply.github.com>
 Installed-Size: $(du -sk "$STAGE/usr" | cut -f1)
-Depends: libc6 (>= $GLIBC), libgcc-s1, libegl1, libxkbcommon0, libwayland-client0 | libx11-xcb1
-Recommends: xdg-desktop-portal, libvulkan1, libgomp1, libstdc++6, mesa-vulkan-drivers
+Depends: libc6 (>= $GLIBC), libgcc-s1, libasound2t64 | libasound2, libegl1, libxkbcommon0, libwayland-client0 | libx11-xcb1
+Recommends: xdg-desktop-portal, libvulkan1, libgomp1, libstdc++6, mesa-vulkan-drivers, pipewire-alsa | pulseaudio
 Section: utils
 Priority: optional
 Homepage: https://webhookstudioapps.netlify.app
-Description: Chat, code and make pictures with AI on your computer
+Description: Chat, code, make pictures and speech with AI on your computer
  Fleece is a chat window and a small coding workspace for local Ollama
  models. Pick a model, type, and get streamed answers with formatted text,
  tables and highlighted code. Download models with progress bars, keep your
@@ -72,7 +72,8 @@ Description: Chat, code and make pictures with AI on your computer
  with an assistant that suggests changes you review and apply, then run it.
  .
  Images turns words into pictures on your graphics card; its engine and
- models are downloaded only when you set it up.
+ models are downloaded only when you set it up. Speech reads text aloud in
+ natural voices and saves it as sound files.
  .
  Chat and Code need Ollama, installed separately. Part of the Sedge family of
  webhookstudios apps.

@@ -25,6 +25,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             });
         });
     }
+    if app.tab == crate::app::Tab::Batch {
+        crate::batch_view::preview(app, ctx);
+    }
     if app.settings {
         let r = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_width(480.0);
@@ -32,12 +35,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.add_space(6.0);
             let height = (ctx.content_rect().height() - 170.0).max(200.0);
             egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
-            if ui.checkbox(&mut app.config.safe_for_work, "Safe for work").changed() {
+            if crate::view::switch(ui, &mut app.config.safe_for_work, "Safe for work") {
                 app.save_config();
             }
             ui.label(RichText::new("Refuses nude and sexual descriptions and steers pictures away from them. It can't promise every picture.").small());
             ui.add_space(8.0);
-            if ui.checkbox(&mut app.config.always_save_memory, "Always save graphics memory").changed() {
+            if crate::view::switch(ui, &mut app.config.always_save_memory, "Always save graphics memory") {
                 app.save_config();
             }
             ui.label(RichText::new("This happens by itself when other programs are filling the graphics card. On, it is used every time, which is slower on a free card.").small());

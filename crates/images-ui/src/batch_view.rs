@@ -9,7 +9,7 @@ use images_core::batch::{MOST, Status, count_in};
 use sedge_kit::{self as kit, icons};
 
 use crate::app::App;
-use crate::view::{SIDE, bar_frame, download_ring, error_line, examples, gb, go_button, heading, quality, shapes, style_menu};
+use crate::view::{SIDE, bar_frame, download_ring, error_line, examples, gb, go_button, heading, quality, better_faces, resolution, shapes, style_menu};
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let p = kit::palette(ui.ctx());
@@ -29,6 +29,8 @@ fn busy(app: &App) -> bool {
 fn side(app: &mut App, ui: &mut Ui) {
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         shapes(app, ui);
+        resolution(app, ui);
+        better_faces(app, ui);
         heading(ui, "Style");
         if style_menu(ui, "batch-style", &mut app.config.style) {
             app.save_config();
@@ -184,8 +186,16 @@ fn list(app: &mut App, ui: &mut Ui) {
             }
             let made = app.batch.list.items.iter().any(|i| i.picture.is_some());
             let all = egui::Button::new(format!("{}  Save all", icons::DOWNLOAD_SIMPLE));
-            if ui.add_enabled(made, all).on_hover_text("Save every picture, with a catalog.csv, to a folder").on_disabled_hover_text("Nothing made yet").clicked() {
+            if ui.add_enabled(made, all).on_hover_text(if app.config.save_catalog { "Save every picture and a catalog.csv to a folder" } else { "Save every picture to a folder" }).on_disabled_hover_text("Nothing made yet").clicked() {
                 app.save_all();
+            }
+            if made {
+                let tip = "Also save a spreadsheet of the titles, descriptions, style and seeds. Off, your descriptions aren't written to disk.";
+                ui.add_space(8.0);
+                if kit::shared::toggle(ui, &mut app.config.save_catalog).on_hover_text(tip).changed() {
+                    app.save_config();
+                }
+                ui.label("Add catalog.csv").on_hover_text(tip);
             }
         });
     });
@@ -233,7 +243,15 @@ fn list(app: &mut App, ui: &mut Ui) {
                         ui.label(RichText::new(format!("{}", i + 1)).color(p.muted));
                         match (&item.status, &thumb) {
                             (_, Some(t)) => {
-                                ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::splat(52.0)).corner_radius(CornerRadius::same(6)));
+                                let r = ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::splat(52.0)).corner_radius(CornerRadius::same(6)).sense(egui::Sense::click()));
+                                let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("See it larger");
+                                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("See picture {} larger", i + 1)));
+                                if r.hovered() || r.has_focus() {
+                                    ui.painter().rect_stroke(r.rect, CornerRadius::same(6), egui::Stroke::new(2.0, p.accent), egui::StrokeKind::Outside);
+                                }
+                                if r.clicked() {
+                                    app.batch.viewing = picture.clone();
+                                }
                             }
                             (Status::Failed(why), _) => {
                                 ui.label(RichText::new(icons::WARNING).size(20.0)).on_hover_text(why.as_str());
@@ -277,6 +295,82 @@ fn list(app: &mut App, ui: &mut Ui) {
     }
     if let Some(i) = reroll {
         app.reroll(i);
+    }
+}
+
+/// One finished picture, as large as the window allows, with the others a step away.
+pub(crate) fn preview(app: &mut App, ctx: &egui::Context) {
+    let Some(png) = app.batch.viewing.clone() else { return };
+    let made: Vec<usize> = (0..app.batch.list.items.len()).filter(|&i| app.batch.list.items[i].picture.is_some()).collect();
+    // Gone from the list, or made again: nothing left to show.
+    let Some(at) = made.iter().position(|&i| app.batch.list.items[i].picture.as_ref().is_some_and(|q| std::sync::Arc::ptr_eq(q, &png))) else {
+        app.batch.viewing = None;
+        return;
+    };
+    let row = made[at];
+    let (title, prompt, saved) = {
+        let item = &app.batch.list.items[row];
+        (item.title.clone(), item.prompt.clone(), item.saved.is_some())
+    };
+    let id = std::sync::Arc::as_ptr(&png) as u64;
+    // The small one stands in while the full size loads.
+    let small = app.texture(id, &png, true);
+    let image = app.texture(id, &png, false).map(|t| (t.resolution_vec2(), t)).or(small.map(|t| (t.resolution_vec2() * 100.0, t)));
+    let room = ctx.content_rect().size() - vec2(80.0, 190.0);
+    let (mut step, mut save, mut close) = (0isize, false, false);
+    let r = egui::Modal::new(egui::Id::unique("batch-preview")).show(ctx, |ui| {
+        let p = kit::palette(ui.ctx());
+        // Never larger than the picture itself, and wide enough for the buttons.
+        let most = vec2(room.x.min(1024.0), room.y.min(1024.0)).max(vec2(320.0, 160.0));
+        let size = image.as_ref().map_or(Vec2::splat(most.min_elem()), |(s, _)| *s * (most.x / s.x).min(most.y / s.y).min(1.0));
+        ui.set_width(size.x.max(320.0));
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = kit::icon_button(ui, icons::X, "Close").clicked();
+                let (icon, tip) = if saved { (icons::CHECK, "Saved; save another copy") } else { (icons::DOWNLOAD_SIMPLE, "Save this picture") };
+                save = kit::icon_button(ui, icon, tip).clicked();
+                if made.len() > 1 {
+                    if kit::icon_button_sized(ui, icons::CARET_RIGHT, "Next picture", 18.0, at + 1 < made.len(), None).clicked() {
+                        step = 1;
+                    }
+                    ui.label(RichText::new(format!("{} of {}", at + 1, made.len())).color(p.muted));
+                    if kit::icon_button_sized(ui, icons::CARET_LEFT, "Previous picture", 18.0, at > 0, None).clicked() {
+                        step = -1;
+                    }
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(kit::display(title, 18.0)).truncate());
+                });
+            });
+        });
+        ui.add_space(6.0);
+        ui.vertical_centered(|ui| match &image {
+            Some((_, t)) => {
+                ui.add(egui::Image::new((t.id(), size)).fit_to_exact_size(size).corner_radius(CornerRadius::same(10)));
+            }
+            None => {
+                ui.add_sized(size, egui::Spinner::new());
+            }
+        });
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().max_height(54.0).show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(prompt).size(13.0).color(p.muted)).wrap());
+        });
+    });
+    ctx.input(|i| {
+        if i.key_pressed(egui::Key::ArrowRight) {
+            step = 1;
+        } else if i.key_pressed(egui::Key::ArrowLeft) {
+            step = -1;
+        }
+    });
+    if save {
+        app.save_row(row);
+    }
+    if close || r.should_close() {
+        app.batch.viewing = None;
+    } else if let Some(&next) = at.checked_add_signed(step).and_then(|n| made.get(n)) {
+        app.batch.viewing = app.batch.list.items[next].picture.clone();
     }
 }
 

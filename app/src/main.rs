@@ -3,6 +3,7 @@
 
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
+mod agent;
 mod app;
 mod chat_view;
 mod code;
@@ -13,6 +14,7 @@ mod images_view;
 mod markdown;
 mod policies;
 mod shots;
+mod speech;
 
 pub const APP_ID: &str = "io.github.webhookstudios.Fleece";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -75,6 +77,12 @@ fn parse_args() -> Args {
 struct Shell(app::FleeceApp, Option<shots::Shots>);
 
 impl eframe::App for Shell {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(events) = self.1.as_mut().and_then(|s| s.input.pop_front()) {
+            raw.events.extend(events);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.0.frame_start(&ctx);
@@ -85,13 +93,15 @@ impl eframe::App for Shell {
             app::Mode::Chat => chat_view::window(&mut self.0, ui),
             app::Mode::Code => code_view::window(&mut self.0, ui),
             app::Mode::Images => images_view::window(&mut self.0, ui),
+            app::Mode::Speech => speech::window(&mut self.0, ui),
         }
         dialogs::show(&mut self.0, &ctx);
         if let Some(images) = &mut self.0.images {
             images_ui::dialogs(images, &ctx);
         }
         let a = &mut self.0;
-        if sedge_kit::shared::overlays(&ctx, &mut a.follower, &mut a.config.theme, &mut a.config.scheme, &mut a.config.accent).changed {
+        // One first-launch window at a time.
+        if a.config.welcome_seen && sedge_kit::shared::overlays(&ctx, &mut a.follower, &mut a.config.theme, &mut a.config.scheme, &mut a.config.accent).changed {
             a.save_config();
         }
         self.0.frame_end(&ctx);

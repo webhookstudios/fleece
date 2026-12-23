@@ -11,7 +11,7 @@ use images_core::batch::{self, Batch, Changes, Item, MOST, Status};
 use images_core::engine::{Request, Step};
 use images_core::{random_u64, safety};
 
-use crate::app::{App, Running, SHAPES};
+use crate::app::{App, Running, SHAPES, enlarge};
 use crate::worker::{Command, Job};
 
 enum News {
@@ -51,6 +51,8 @@ pub struct State {
     local_rx: Option<Receiver<Result<Vec<String>, String>>>,
     pub pull: Option<Pull>,
     pub confirm_clear: bool,
+    /// The finished picture showing large, if any.
+    pub viewing: Option<Arc<Vec<u8>>>,
 }
 
 impl State {
@@ -328,7 +330,7 @@ impl App {
             }
             item.status = Status::Waiting;
             item.seed = random_u64() % 1_000_000_000;
-            requests.push(Request { prompt, negative: negative.clone(), width, height, steps, guidance, seed: item.seed, start_from: None, matching: None, sampler: how.sampler, scheduler: how.scheduler });
+            requests.push(Request { prompt, negative: negative.clone(), width, height, enlarge: enlarge(self.config.shape, self.config.size), steps, guidance, seed: item.seed, start_from: None, matching: None, mend_faces: self.config.mend_faces, sampler: how.sampler, scheduler: how.scheduler });
             rows.push(i);
         }
         self.save_config();
@@ -360,7 +362,7 @@ impl App {
         }
     }
 
-    /// Saves every made picture and a catalog.csv into a folder the user picks.
+    /// Saves every made picture into a folder the user picks.
     pub fn save_all(&mut self) {
         let _ = std::fs::create_dir_all(&self.paths.pictures);
         let Some(folder) = rfd::FileDialog::new().set_directory(&self.paths.pictures).pick_folder() else { return };
@@ -368,7 +370,7 @@ impl App {
     }
 
     pub fn save_all_to(&mut self, folder: PathBuf) {
-        match self.batch.list.save_all(&folder, self.config.style.trim()) {
+        match self.batch.list.save_all(&folder, self.config.style.trim(), self.config.save_catalog) {
             Ok(n) => self.toast(format!("Saved {n}")),
             Err(e) => self.batch.error = Some(format!("Couldn't save the pictures: {e}")),
         }

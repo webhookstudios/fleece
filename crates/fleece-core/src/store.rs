@@ -54,6 +54,9 @@ pub struct ProjectSettings {
     pub command: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cwd: String,
+    /// How much the agent may do here without asking.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub agent: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -73,6 +76,22 @@ pub struct Config {
     pub recent_projects: Vec<String>,
     pub projects: BTreeMap<String, ProjectSettings>,
     pub code_tip_shown: Vec<String>,
+    /// Code shows the agent rather than the assistant.
+    pub agent_on: bool,
+    /// The guide to models that can be an agent was read.
+    pub agent_guide_seen: bool,
+    /// What Hands-free means was read and agreed to.
+    pub agent_free_ok: bool,
+    /// Fleece makes no connections to the internet.
+    pub offline: bool,
+    /// Chats stay when Fleece closes.
+    pub keep_chats: bool,
+    /// Recent projects, and what was chosen for them, stay when Fleece closes.
+    pub keep_code: bool,
+    /// The first-launch window was read.
+    pub welcome_seen: bool,
+    pub speech_voice: String,
+    pub speech_speed: f32,
     /// The look: a Sedge theme id, "system"/"light"/"dark", and an accent color ("" = theme's).
     pub theme: String,
     pub scheme: String,
@@ -96,6 +115,15 @@ impl Default for Config {
             recent_projects: vec![],
             projects: BTreeMap::new(),
             code_tip_shown: vec![],
+            agent_on: false,
+            agent_guide_seen: false,
+            agent_free_ok: false,
+            offline: false,
+            keep_chats: true,
+            keep_code: true,
+            welcome_seen: false,
+            speech_voice: "af_heart".into(),
+            speech_speed: 1.0,
             theme: String::new(),
             scheme: String::new(),
             accent: String::new(),
@@ -125,11 +153,19 @@ impl Config {
         }
         c.num_ctx = c.num_ctx.clamp(1024, 131072);
         c.temperature = c.temperature.clamp(0.0, 2.0);
+        c.speech_speed = c.speech_speed.clamp(0.5, 2.0);
         c
     }
 
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         write_json(&Self::path(dir), self)
+    }
+
+    /// Forgets which projects were opened, and what was chosen for them.
+    pub fn clear_projects(&mut self) {
+        self.last_project.clear();
+        self.recent_projects.clear();
+        self.projects.clear();
     }
 
     pub fn project(&self, path: &str) -> ProjectSettings {
@@ -146,6 +182,9 @@ pub struct Message {
     pub thinking: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<String>,
+    /// Files and pictures sent along. Of pictures, the saved chat holds only the name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<crate::files::Attached>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -245,6 +284,15 @@ impl ChatStore {
 
     pub fn delete(&self, id: &str) {
         let _ = std::fs::remove_file(self.file(id));
+    }
+
+    /// Deletes every chat. Only the files chats are kept in are touched.
+    pub fn clear(&self) {
+        for f in std::fs::read_dir(&self.dir).into_iter().flatten().flatten().map(|e| e.path()) {
+            if f.extension().is_some_and(|e| e == "json" || e == "tmp") {
+                let _ = std::fs::remove_file(f);
+            }
+        }
     }
 }
 

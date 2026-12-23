@@ -18,7 +18,24 @@ use crate::worker::{Command, Event, Job};
 /// (name, width, height): the sizes the model was trained around.
 pub const SHAPES: &[(&str, u32, u32)] =
     &[("Square", 1024, 1024), ("Landscape", 1216, 832), ("Portrait", 832, 1216), ("Wide", 1344, 768), ("Tall", 768, 1344)];
-/// (name, steps)
+/// (name, times the shape's own width and height). Results are rounded up to 64, as the engine does.
+pub const SIZES: &[(&str, f32)] = &[("Standard", 1.0), ("Large", 1.5), ("Extra large", 2.0)];
+
+/// The width and height of a shape at one of the sizes.
+pub fn pixels(shape: usize, size: usize) -> (u32, u32) {
+    let (_, w, h) = SHAPES[shape];
+    let by = |n: u32| ((n as f32 * SIZES[size].1) as u32).next_multiple_of(64);
+    (by(w), by(h))
+}
+
+/// The size to redraw a picture at, for anything above standard.
+pub fn enlarge(shape: usize, size: usize) -> Option<(u32, u32)> {
+    (size > 0).then(|| pixels(shape, size))
+}
+
+/// The everyday name of each shape's proportions; the exact sizes are the ones the models know,
+/// a touch off for the wider ones.
+pub const RATIOS: &[&str] = &["1:1", "3:2", "2:3", "16:9", "9:16"];
 /// The steps for each come from the image model in use.
 pub const QUALITIES: &[&str] = &["Quick", "Standard", "Fine"];
 
@@ -100,6 +117,7 @@ impl App {
         let paths = Paths::get();
         let mut config = Config::load(&paths.config);
         config.shape = config.shape.min(SHAPES.len() - 1);
+        config.size = config.size.min(SIZES.len() - 1);
         config.quality = config.quality.min(QUALITIES.len() - 1);
         config.count = config.count.clamp(1, 4);
         images_core::store::tidy(&paths.data);
@@ -325,10 +343,12 @@ impl App {
                 negative: negative.clone(),
                 width,
                 height,
+                enlarge: enlarge(self.config.shape, self.config.size),
                 steps,
                 guidance,
                 seed: seed.wrapping_add(i),
                 start_from: start_from.clone(),
+                mend_faces: if matching.is_none() { self.config.mend_faces } else { 0 },
                 matching: matching.clone(),
                 sampler: how.sampler,
                 scheduler: how.scheduler,
@@ -408,8 +428,10 @@ impl App {
         self.config.prompt = p.prompt.strip_suffix(&added).unwrap_or(&p.prompt).to_string();
         // The safe-for-work words are added again when making.
         self.config.negative = p.negative.trim_end_matches(safety::SAFE_NEGATIVE).trim_end_matches([',', ' ']).to_string();
-        if let Some(i) = SHAPES.iter().position(|s| s.1 == p.width && s.2 == p.height) {
-            self.config.shape = i;
+        for shape in 0..SHAPES.len() {
+            if let Some(size) = (0..SIZES.len()).find(|&size| pixels(shape, size) == (p.width, p.height)) {
+                (self.config.shape, self.config.size) = (shape, size);
+            }
         }
         if let Some(i) = self.image_settings().steps.iter().position(|q| *q == p.steps) {
             self.config.quality = i;
@@ -551,4 +573,23 @@ fn reference_png(path: &std::path::Path, width: u32, height: u32) -> Result<Arc<
     let mut png = std::io::Cursor::new(Vec::new());
     picture.write_to(&mut png, image::ImageFormat::Png).map_err(err)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(png.into_inner()).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_suit_the_models() {
+        let mut seen = HashSet::new();
+        for shape in 0..SHAPES.len() {
+            for size in 0..SIZES.len() {
+                let (w, h) = pixels(shape, size);
+                assert!(w % 64 == 0 && h % 64 == 0, "{w}x{h}");
+                assert!(seen.insert((w, h)), "{w}x{h} twice");
+            }
+        }
+        assert_eq!(pixels(3, 1), (2048, 1152));
+        assert_eq!(enlarge(3, 0), None);
+    }
 }

@@ -28,7 +28,7 @@ pub fn way() -> Way {
     if official && on_path("pkexec") { Way::Script } else { Way::Page }
 }
 
-fn on_path(tool: &str) -> bool {
+pub(crate) fn on_path(tool: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(tool).is_file()))
 }
 
@@ -54,6 +54,7 @@ pub fn needed(error: &str) -> Option<String> {
 /// Updates Ollama. `on_status` gets a short line whenever something changes. Ok means the
 /// installer finished (Linux) or was opened (Windows, Mac).
 pub fn update(cancel: &AtomicBool, on_status: impl FnMut(&str)) -> Result<(), String> {
+    fleece_net::check()?;
     match way() {
         #[cfg(target_os = "linux")]
         Way::Script => script::run(on_status),
@@ -170,7 +171,7 @@ mod installer {
 
     fn download(url: &str, to: &Path, cancel: &AtomicBool, on_status: &mut impl FnMut(&str)) -> Result<(), String> {
         let lost = |_| "The connection to ollama.com was lost.".to_string();
-        let resp = crate::hub::agent(None).get(url).call().map_err(|_| "Can't reach ollama.com. Check your internet connection.".to_string())?;
+        let resp = fleece_net::agent(None)?.get(url).call().map_err(|_| "Can't reach ollama.com. Check your internet connection.".to_string())?;
         if resp.status().as_u16() >= 400 {
             return Err(format!("ollama.com answered with an error ({}).", resp.status().as_u16()));
         }
@@ -182,6 +183,7 @@ mod installer {
             if cancel.load(Ordering::Relaxed) {
                 return Err("The update was cancelled.".into());
             }
+            fleece_net::check()?;
             let n = from.read(&mut buf).map_err(lost)?;
             if n == 0 {
                 break;

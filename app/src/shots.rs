@@ -5,6 +5,8 @@
 //!   chat | code        switch mode
 //!   send:<text>        send a chat message and wait for the answer
 //!   ask:<text>         ask the Code mode assistant and wait for the answer
+//!   agent:<text>       give the agent a job and wait until it asks or is done
+//!   agentyes[:always] | agentno  answer it, and wait again
 //!   quick:<key>        a quick action (explain, fix, comment, improve, tests) and wait
 //!   apply              apply the first change waiting to be applied
 //!   open:<file>        open a file (relative to the project) in Code mode
@@ -18,6 +20,9 @@
 //!   startpull:<name> | stoppull  start a download without waiting / cancel them all
 //!   pull:<name> | remove:<name>  download a model and wait / remove it
 //!   theme:<id> | scheme:<light|dark>
+//!   batchadd:<file>    a finished row in Images > Batch
+//!   click:<x> <y> | key:<name>  a real click or key press, in points
+//!   shape:<n> | size:<n>  the picture's shape and size in Images
 //!   dump               print the open file and the chat to stdout
 
 use std::path::PathBuf;
@@ -34,6 +39,8 @@ pub struct Shots {
     started: bool,
     slot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     waiting_shot: Option<String>,
+    /// Pretend input, one entry a frame.
+    pub input: std::collections::VecDeque<Vec<egui::Event>>,
 }
 
 impl Shots {
@@ -41,7 +48,7 @@ impl Shots {
         let dir = std::env::var_os("FLEECE_SHOT")?;
         let steps = std::env::var("FLEECE_STEPS").unwrap_or_else(|_| "wait:2,shot:welcome".into());
         let _ = std::fs::create_dir_all(&dir);
-        Some(Self { dir: dir.into(), steps: steps.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(), at: 0, since: Instant::now(), started: false, slot: Default::default(), waiting_shot: None })
+        Some(Self { dir: dir.into(), steps: steps.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(), at: 0, since: Instant::now(), started: false, slot: Default::default(), waiting_shot: None, input: Default::default() })
     }
 
     fn next(&mut self) {
@@ -97,6 +104,38 @@ impl Shots {
             }
             "wait" => {
                 if el.as_secs_f32() >= arg.parse::<f32>().unwrap_or(1.0) {
+                    self.next();
+                }
+                return;
+            }
+            // Starts a job and stops it after two seconds.
+            "agentstop" => {
+                if first {
+                    app.agent_ask(arg);
+                    return;
+                }
+                if el > Duration::from_secs(2) {
+                    app.code().agent.stop();
+                    if !app.code().agent.working() {
+                        println!("stopped after {} ms", el.as_millis() - 2000);
+                        self.next();
+                    }
+                }
+                return;
+            }
+            "agent" | "agentyes" | "agentno" => {
+                // Until it asks for something, or is done.
+                if first {
+                    let waiting = app.code().agent.waiting();
+                    match (cmd, waiting) {
+                        ("agent", _) => app.agent_ask(arg),
+                        (_, Some(id)) => app.code().agent.answer(id, cmd == "agentyes", arg == "always"),
+                        _ => {}
+                    }
+                    return;
+                }
+                let a = &app.code().agent;
+                if !a.working() || a.waiting().is_some() || el > Duration::from_secs(300) {
                     self.next();
                 }
                 return;
@@ -174,6 +213,16 @@ impl Shots {
             }
             "remove" => app.remove_model(arg),
             "model" => app.pick_model(arg),
+            "attach" => app.attach(arg.into()),
+            "offline" => app.set_offline(arg != "off"),
+            "speech" => app.set_mode(Mode::Speech),
+            "say" => {
+                let (voice, speed) = (app.config.speech_voice.clone(), app.config.speech_speed);
+                if let Some(s) = &mut app.speech {
+                    s.text = arg.replace('+', " ");
+                    s.speak(&voice, speed);
+                }
+            }
             "chat" => app.set_mode(Mode::Chat),
             "code" => app.set_mode(Mode::Code),
             "images" => {
@@ -216,9 +265,11 @@ impl Shots {
                 }
                 return;
             }
-            "ref" | "use" | "similar" | "savepic" => {
+            "ref" | "use" | "similar" | "savepic" | "shape" | "size" => {
                 if let Some(images) = &mut app.images {
                     match cmd {
+                        "shape" => images.config.shape = arg.parse().unwrap_or(0),
+                        "size" => images.config.size = arg.parse().unwrap_or(0),
                         "ref" => images.reference = Some(arg.into()),
                         "similar" => images.similarity = arg.parse().unwrap_or(40.0),
                         "use" => {
@@ -234,6 +285,26 @@ impl Shots {
                             }
                         }
                     }
+                }
+            }
+            "batchadd" => {
+                if let Some(images) = &mut app.images
+                    && let Err(e) = images_ui::add_finished(images, std::path::Path::new(arg))
+                {
+                    eprintln!("batchadd: {e}");
+                }
+            }
+            "click" => {
+                if let Some((x, y)) = arg.split_once(' ').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+                    let pos = egui::pos2(x, y);
+                    let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                    self.input.extend([vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]]);
+                }
+            }
+            "key" => {
+                if let Some(key) = egui::Key::from_name(arg) {
+                    let press = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+                    self.input.extend([vec![press(true)], vec![press(false)]]);
                 }
             }
             "open" => {

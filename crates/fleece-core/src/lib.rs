@@ -3,12 +3,15 @@
 //!
 //! Everything here is plain Rust and works the same on Linux, Windows and Mac.
 
+pub mod agent;
 pub mod assistant;
 pub mod edits;
+pub mod files;
 pub mod hub;
 pub mod machine;
 pub mod ollama;
 pub mod preview;
+pub mod restore;
 pub mod runner;
 pub mod store;
 pub mod updater;

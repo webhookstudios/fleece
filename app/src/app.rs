@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use fleece_core::files::{self, Attached};
 use fleece_core::hub::{self, Choices, Repo, display_name};
 use fleece_core::machine::Machine;
 use fleece_core::ollama::ModelDetails;
@@ -22,6 +23,7 @@ pub enum Mode {
     Chat,
     Code,
     Images,
+    Speech,
 }
 
 /// Where a streamed answer goes.
@@ -47,6 +49,8 @@ pub enum Msg {
     Found { token: u64, result: Result<Vec<Repo>, String> },
     /// The sizes one of those models comes in.
     Sizes { id: String, result: Result<Choices, String> },
+    /// A file picked for the chat was read.
+    Attached(Result<Attached, String>),
 }
 
 /// The parts of the Get models window.
@@ -144,6 +148,12 @@ pub struct FleeceApp {
     pub search: String,
     pub sidebar: bool,
     pub composer: String,
+    /// Files and pictures waiting to be sent, and how many are still being read.
+    pub attached: Vec<Attached>,
+    /// The files of the other chats, by chat and message. In memory only.
+    held: HashMap<String, Vec<Vec<Attached>>>,
+    pub attaching: usize,
+    pub pictures: HashMap<u64, egui::TextureHandle>,
     pub focus_composer: bool,
 
     pub models: Vec<String>,
@@ -152,6 +162,7 @@ pub struct FleeceApp {
     pub models_error: Option<String>,
     pub models_loaded: bool,
     pub caps: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    reading_caps: bool,
 
     pub live: Option<Live>,
     generation: u64,
@@ -167,6 +178,7 @@ pub struct FleeceApp {
     pub toast: Option<(String, Instant)>,
     /// The Images tab, made the first time it is opened.
     pub images: Option<Box<images_ui::App>>,
+    pub speech: Option<Box<crate::speech::Speech>>,
     pub code: Option<CodeWs>,
     pub md: crate::markdown::Cache,
     /// When a copy button was pressed (for its check mark).
@@ -183,6 +195,14 @@ impl FleeceApp {
         let paths = Paths::get();
         let existed = Config::path(&paths.config).exists();
         let mut config = Config::load(&paths.config);
+        fleece_core::restore::sweep(&paths.data.join("restore"));
+        // The computer may have been shut down before Fleece could do this itself.
+        if !config.keep_chats {
+            ChatStore::new(&paths).clear();
+        }
+        if !config.keep_code {
+            config.clear_projects();
+        }
         // A look carried over from Fleece 1.x counts as the user's own too.
         let existed = existed || !sedge_kit::shared::Look::of(&config.theme, &config.scheme, &config.accent).is_default();
         let follower = sedge_kit::shared::Follower::new("io.github.webhookstudios.Fleece", "Fleece", &mut config.theme, &mut config.scheme, &mut config.accent, existed);
@@ -190,6 +210,7 @@ impl FleeceApp {
             config.last_project = folder.to_string_lossy().into();
             config.mode = "code".into();
         }
+        fleece_net::set_offline(config.offline);
         let store = ChatStore::new(&paths);
         let (tx, rx) = channel();
         let dialogs = Dialogs { settings: args.settings, models: args.models.then_some(false), host_edit: config.host.clone(), ..Default::default() };
@@ -205,6 +226,10 @@ impl FleeceApp {
             search: String::new(),
             sidebar: true,
             composer: String::new(),
+            attached: vec![],
+            held: Default::default(),
+            attaching: 0,
+            pictures: HashMap::new(),
             focus_composer: true,
             models: vec![],
             details: HashMap::new(),
@@ -212,6 +237,7 @@ impl FleeceApp {
             models_error: None,
             models_loaded: false,
             caps: Default::default(),
+            reading_caps: false,
             live: None,
             generation: 0,
             answer_error: None,
@@ -223,6 +249,7 @@ impl FleeceApp {
             dialogs,
             toast: None,
             images: None,
+            speech: None,
             code: None,
             md: Default::default(),
             copied: None,
@@ -235,6 +262,7 @@ impl FleeceApp {
         match app.config.mode.as_str() {
             "code" => app.set_mode(Mode::Code),
             "images" => app.set_mode(Mode::Images),
+            "speech" => app.set_mode(Mode::Speech),
             _ => {}
         }
         app.save_config();
@@ -277,6 +305,15 @@ impl FleeceApp {
             images.host_model = Some(self.config.model.clone()).filter(|m| local && !m.is_empty() && self.live.is_none());
             images.frame_start(ctx, self.mode == Mode::Images);
         }
+        if let Some(speech) = &mut self.speech {
+            speech.poll();
+        }
+        if self.mode == Mode::Chat {
+            let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| Some(f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty())).collect());
+            for path in dropped {
+                self.attach(path);
+            }
+        }
         while let Ok(msg) = self.rx.try_recv() {
             self.handle(msg);
         }
@@ -299,7 +336,7 @@ impl FleeceApp {
     }
 
     pub fn frame_end(&mut self, ctx: &egui::Context) {
-        if self.live.is_some() || self.ollama.updating.is_some() || !self.downloads.is_empty() || self.code.as_ref().is_some_and(|c| c.busy()) {
+        if self.live.is_some() || self.speech.as_ref().is_some_and(|s| s.busy()) || self.ollama.updating.is_some() || !self.downloads.is_empty() || self.code.as_ref().is_some_and(|c| c.busy()) {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         if let Some((_, until)) = &self.toast {
@@ -311,10 +348,20 @@ impl FleeceApp {
         if let Some(images) = &mut self.images {
             images.on_exit();
         }
+        if let Some(speech) = &mut self.speech {
+            speech.shutdown();
+        }
         if let Some(code) = &mut self.code {
             code.shutdown();
         }
         self.cancel_for_switch();
+        fleece_core::restore::forget();
+        if !self.config.keep_chats {
+            self.store.clear();
+        }
+        if !self.config.keep_code {
+            self.config.clear_projects();
+        }
         self.save_config();
     }
 
@@ -403,6 +450,27 @@ impl FleeceApp {
                     *slot = Some(result);
                 }
             }
+            Msg::Attached(result) => {
+                self.attaching = self.attaching.saturating_sub(1);
+                match result {
+                    Ok(f) => {
+                        let letters: usize = self.attached.iter().chain([&f]).map(|f| f.text.len()).sum();
+                        if letters > files::MOST_TEXT * 5 / 4 {
+                            self.toast(format!("{} is too much together with the other files. Ask about them one at a time.", f.name));
+                            return;
+                        }
+                        if f.cut {
+                            self.toast(format!("{} is long, so only its first part is read.", f.name));
+                        }
+                        if f.is_picture() {
+                            self.read_capabilities();
+                        }
+                        self.attached.push(f);
+                        self.focus_composer = true;
+                    }
+                    Err(e) => self.toast(e),
+                }
+            }
             Msg::Version(v) => self.ollama.version = v,
             Msg::Latest(r) => {
                 self.ollama.checking = false;
@@ -461,6 +529,7 @@ impl FleeceApp {
         self.details = list.iter().map(|m| (m.name.clone(), m.details.clone())).collect();
         self.sizes = list.iter().map(|m| (m.name.clone(), m.size)).collect();
         self.models_error = error;
+        self.reading_caps = false; // there may be new ones
         if let Some(code) = &mut self.code {
             code.ai.models_changed(&self.models, &self.config);
         }
@@ -470,6 +539,27 @@ impl FleeceApp {
                 self.send_text(&text);
             }
         }
+    }
+
+    /// Asks Ollama what each installed model can do, once.
+    pub fn read_capabilities(&mut self) {
+        if self.reading_caps {
+            return;
+        }
+        self.reading_caps = true;
+        let (client, caps, ctx, models) = (self.client(), self.caps.clone(), self.ctx.clone(), self.models.clone());
+        std::thread::spawn(move || {
+            for m in models {
+                if !caps.lock().unwrap().contains_key(&m) {
+                    let c = client.capabilities(&m);
+                    // Empty means Ollama didn't answer.
+                    if !c.is_empty() {
+                        caps.lock().unwrap().insert(m, c);
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        });
     }
 
     /// The model the chat uses: the chat's own, else the last one picked, else the first.
@@ -664,7 +754,9 @@ impl FleeceApp {
 
     pub fn new_chat(&mut self) {
         self.cancel_for_switch();
+        self.hold_files();
         self.chat = Chat::new(&self.current_model());
+        self.pictures.clear();
         self.answer_error = None;
         self.focus_composer = true;
         if self.mode != Mode::Chat {
@@ -678,7 +770,14 @@ impl FleeceApp {
             return;
         };
         self.cancel_for_switch();
+        self.hold_files();
         self.chat = chat;
+        for (m, files) in self.chat.messages.iter_mut().zip(self.held.remove(id).unwrap_or_default()) {
+            if !files.is_empty() {
+                m.files = files;
+            }
+        }
+        self.pictures.clear();
         self.answer_error = None;
         self.focus_composer = true;
     }
@@ -688,11 +787,59 @@ impl FleeceApp {
         if self.chat.id == id {
             self.new_chat();
         }
+        self.held.remove(id);
         self.reload_list();
+    }
+
+    /// Pictures are never saved, so those of the chat being left wait in memory until Fleece closes.
+    fn hold_files(&mut self) {
+        if self.chat.messages.iter().any(|m| !m.files.is_empty()) {
+            self.held.insert(self.chat.id.clone(), self.chat.messages.iter().map(|m| m.files.clone()).collect());
+        }
     }
 
     pub fn is_welcome(&self) -> bool {
         self.chat.messages.is_empty()
+    }
+
+    // ---- offline ---------------------------------------------------------------------------
+
+    /// Offline mode: no connections to the internet, and any download under way stops.
+    pub fn set_offline(&mut self, on: bool) {
+        if on && self.ollama.updating.is_some() {
+            self.toast("Ollama is updating. Turn Offline mode on when it's done.");
+            return;
+        }
+        fleece_net::set_offline(on);
+        self.config.offline = on;
+        self.save_config();
+        if on {
+            for d in self.downloads.values() {
+                d.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        self.toast(if on { "Offline mode is on. Fleece makes no internet connections." } else { "Offline mode is off. Fleece goes online only for downloads and lookups you ask for." });
+    }
+
+    // ---- files and pictures ----------------------------------------------------------------
+
+    /// Reads a file to send with the next message, on a thread: a long PDF takes a moment.
+    pub fn attach(&mut self, path: std::path::PathBuf) {
+        if self.attached.len() + self.attaching >= 8 {
+            self.toast("Up to 8 files fit in one message.");
+            return;
+        }
+        self.attaching += 1;
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Attached(files::read(&path)));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Can this model see pictures? None while that isn't known.
+    pub fn sees(&self, model: &str) -> Option<bool> {
+        self.caps.lock().unwrap().get(model).filter(|c| !c.is_empty()).map(|c| c.iter().any(|c| c == "vision"))
     }
 
     // ---- sending -------------------------------------------------------------------------
@@ -702,7 +849,18 @@ impl FleeceApp {
             live.cancel.store(true, Ordering::Relaxed);
             return;
         }
-        let text = self.composer.trim().to_string();
+        let mut text = self.composer.trim().to_string();
+        if self.attaching > 0 {
+            self.toast("Still reading the file. Try again in a moment.");
+            return;
+        }
+        let pictures = self.attached.iter().any(|f| f.is_picture());
+        if pictures && self.sees(&self.current_model()) == Some(false) {
+            return; // the message box says why, and what to do
+        }
+        if text.is_empty() && !self.attached.is_empty() {
+            text = if self.attached.iter().all(|f| f.is_picture()) { "What is in this picture?" } else { "What does this say, in short?" }.into();
+        }
         if !text.is_empty() {
             self.composer.clear();
             self.send_text(&text);
@@ -718,7 +876,7 @@ impl FleeceApp {
             self.toast("No model is available. Check that Ollama is running.");
             return;
         }
-        self.chat.messages.push(Message::new("user", text));
+        self.chat.messages.push(Message { files: std::mem::take(&mut self.attached), ..Message::new("user", text) });
         if self.chat.title == NEW_CHAT {
             self.chat.title = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(48).collect();
         }
@@ -736,7 +894,19 @@ impl FleeceApp {
 
     fn generate(&mut self) {
         self.answer_error = None;
-        let mut history: Vec<Value> = self.chat.messages.iter().map(|m| json!({ "role": m.role, "content": m.content })).collect();
+        let mut history: Vec<Value> = self
+            .chat
+            .messages
+            .iter()
+            .map(|m| {
+                let mut v = json!({ "role": m.role, "content": files::with_files(&m.content, &m.files) });
+                let pictures: Vec<&str> = m.files.iter().filter(|f| f.is_picture()).map(|f| f.picture.as_str()).collect();
+                if !pictures.is_empty() {
+                    v["images"] = json!(pictures);
+                }
+                v
+            })
+            .collect();
         let system = self.config.system_prompt.trim();
         if !system.is_empty() {
             history.insert(0, json!({ "role": "system", "content": system }));
@@ -750,9 +920,16 @@ impl FleeceApp {
     }
 
     /// Streams an answer on a thread; chunks and the end arrive as [`Msg`]s.
-    pub fn stream(&self, target: Target, token: u64, model: String, messages: Vec<Value>, temperature: f64, cancel: Arc<AtomicBool>) {
+    pub fn stream(&self, target: Target, token: u64, model: String, mut messages: Vec<Value>, temperature: f64, cancel: Arc<AtomicBool>) {
         let (client, tx, ctx, caps) = (self.client(), self.tx.clone(), self.ctx.clone(), self.caps.clone());
-        let (num_ctx, think) = (self.config.num_ctx, self.config.show_thinking);
+        let think = self.config.show_thinking;
+        // Files need more room than Settings gives; without them, what Settings says goes.
+        let mut num_ctx = self.config.num_ctx;
+        if target == Target::Chat && self.chat.messages.iter().any(|m| !m.files.is_empty()) {
+            let letters = messages.iter().map(|m| m["content"].as_str().unwrap_or("").len()).sum();
+            let pictures = messages.iter().map(|m| m["images"].as_array().map_or(0, Vec::len)).sum();
+            num_ctx = files::room(letters, pictures, num_ctx);
+        }
         std::thread::spawn(move || {
             let known = caps.lock().unwrap().get(&model).cloned();
             let model_caps = known.unwrap_or_else(|| {
@@ -760,6 +937,14 @@ impl FleeceApp {
                 caps.lock().unwrap().insert(model.clone(), c.clone());
                 c
             });
+            // The chat may have moved to a model that can't see.
+            if !model_caps.is_empty() && !model_caps.iter().any(|c| c == "vision") {
+                for m in &mut messages {
+                    if m.as_object_mut().is_some_and(|m| m.remove("images").is_some()) {
+                        m["content"] = json!(format!("{}\n\n(A picture was sent with this message, but you can't see pictures.)", m["content"].as_str().unwrap_or("")));
+                    }
+                }
+            }
             let mut payload = json!({
                 "model": model, "messages": messages, "stream": true,
                 "options": { "temperature": temperature, "num_ctx": num_ctx },
@@ -846,11 +1031,15 @@ impl FleeceApp {
         if mode == Mode::Images && self.images.is_none() {
             self.images = Some(Box::new(images_ui::App::new(self.ctx.clone())));
         }
+        if mode == Mode::Speech && self.speech.is_none() {
+            self.speech = Some(Box::new(crate::speech::Speech::new(self.ctx.clone(), self.paths.data.clone())));
+        }
         self.mode = mode;
         let name = match mode {
             Mode::Chat => "chat",
             Mode::Code => "code",
             Mode::Images => "images",
+            Mode::Speech => "speech",
         };
         if self.config.mode != name {
             self.config.mode = name.into();
@@ -872,6 +1061,13 @@ impl FleeceApp {
 
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = sedge_kit::font_definitions();
+    // Answers can hold any character. The code font knows arrows, math and more alphabets, so it
+    // stands in for what the text fonts lack.
+    let code = fonts.families[&egui::FontFamily::Monospace].first().cloned();
+    for family in [egui::FontFamily::Proportional, sedge_kit::display_family()] {
+        let list = fonts.families.get_mut(&family).unwrap();
+        list.extend(code.clone().filter(|c| !list.contains(c)));
+    }
     fonts.font_data.insert("public-sans-bold".into(), Arc::new(egui::FontData::from_static(sedge_kit::PUBLIC_SANS_BOLD)));
     let mut bold = vec!["public-sans-bold".to_string()];
     bold.extend(fonts.families[&egui::FontFamily::Proportional].iter().skip(1).cloned());

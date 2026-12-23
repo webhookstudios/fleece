@@ -13,6 +13,9 @@ path = "src/main.rs"
 sedge-kit = { path = "../crates/sedge-kit" }
 fleece-core = { path = "../crates/fleece-core" }
 images-ui = { path = "../crates/images-ui" }
+images-core = { path = "../crates/images-core" }
+speech-core = { path = "../crates/speech-core" }
+fleece-net = { path = "../crates/fleece-net" }
 egui.workspace = true
 eframe.workspace = true
 egui_extras.workspace = true
@@ -23,6 +26,7 @@ open.workspace = true
 chrono.workspace = true
 trash.workspace = true
 image.workspace = true
+base64.workspace = true
 dirs.workspace = true
 
 [build-dependencies]

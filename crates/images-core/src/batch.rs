@@ -169,12 +169,21 @@ fn same(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
+/// Whether two descriptions are of the same picture: most of their longer words are shared.
+fn alike(a: &str, b: &str) -> bool {
+    let words = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 3).map(String::from).collect::<std::collections::HashSet<_>>();
+    let (a, b) = (words(a), words(b));
+    a.intersection(&b).count() * 10 > a.len().min(b.len()) * 6
+}
+
 /// Writes `count` new descriptions, a few at a time. `found` gets each lot as it arrives and
 /// returns false to stop. `have` are titles already in the list.
 pub fn write(model: &str, brief: &str, count: usize, mut have: Vec<String>, mut found: impl FnMut(Vec<Item>) -> bool) -> Result<(), String> {
     let schema = json!({"type": "object", "properties": {"pictures": {"type": "array", "items": item_schema()}}, "required": ["pictures"], "additionalProperties": false});
     let mut left = count.min(MOST);
     let mut empty = 0;
+    let mut seen: Vec<String> = vec![];
+    let mut again = String::new();
     while left > 0 {
         let n = left.min(AT_ONCE);
         let covered = have.iter().rev().take(150).cloned().collect::<Vec<_>>().join("; ");
@@ -182,22 +191,36 @@ pub fn write(model: &str, brief: &str, count: usize, mut have: Vec<String>, mut 
             "The request: {brief}\nWrite exactly {n} pictures for it. Keep to any mix of subjects the request asks for across the whole set of {total}.{already}",
             total = have.len() + left,
             already = if covered.is_empty() { String::new() } else { format!("\nAlready written, so choose different subjects: {covered}") },
-        );
+        ) + &again;
         let answer = ask(model, WRITER, &user, &schema)?;
         let mut fresh: Vec<Item> = vec![];
-        for i in items_in(&answer["pictures"]) {
-            if fresh.len() < n && !have.iter().any(|t| same(t, &i.title)) {
-                have.push(i.title.clone());
-                fresh.push(i);
+        let mut repeated = vec![];
+        for mut i in items_in(&answer["pictures"]) {
+            if fresh.len() >= n {
+                break;
             }
+            if have.iter().any(|t| same(t, &i.title)) {
+                // Small models reuse a title for a new picture. After a try without anything new, that will do.
+                if empty == 0 || seen.iter().any(|p| alike(p, &i.prompt)) {
+                    repeated.push(i.title);
+                    continue;
+                }
+                i.title = (2..).map(|k| format!("{} {k}", i.title)).find(|t| !have.iter().any(|h| same(h, t))).unwrap_or_default();
+            }
+            have.push(i.title.clone());
+            seen.push(i.prompt.clone());
+            fresh.push(i);
         }
         if fresh.is_empty() {
             empty += 1;
+            again = format!("\nYou wrote these again: {}. Write about something else this time, with a new title.", repeated.join("; "));
             if empty == 3 {
                 return Err("The AI kept repeating itself. Try a broader request or a larger model.".into());
             }
             continue;
         }
+        again.clear();
+        empty = 0;
         left -= fresh.len().min(left);
         if !found(fresh) {
             break;
@@ -291,6 +314,13 @@ mod tests {
         assert_eq!(file_name(7, "A/B: \"kite\""), "007 A B kite.png");
         assert_eq!(count_in("make 50 stock photos"), Some(50));
         assert_eq!(count_in("stock photos"), None);
+    }
+
+    #[test]
+    fn the_same_picture_in_other_words() {
+        let a = "Ripe red strawberries on a rustic wooden table with scattered green leaves in soft sunlight";
+        assert!(alike(a, "Red ripe strawberries sit on a wooden rustic table, green leaves scattered around in sunlight"));
+        assert!(!alike(a, "A bowl of yellow lemons beside a blue linen napkin on a marble counter at noon"));
     }
 
     #[test]

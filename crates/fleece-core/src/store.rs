@@ -61,12 +61,33 @@ pub struct ProjectSettings {
     pub extra: Map<String, Value>,
 }
 
+/// Instructions with a name, to pick for a chat.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Instructions {
+    pub id: String,
+    pub name: String,
+    pub text: String,
+}
+
+/// What a new Fleece starts with.
+fn starters() -> Vec<Instructions> {
+    [
+        ("proofreader", "Proofreader", "Correct the spelling, grammar and punctuation of what I send. Keep my wording and tone. Give the corrected text first, then a short list of what you changed."),
+        ("simply", "Explain simply", "Explain things in plain, everyday words, as if to someone new to the subject. Use short sentences and one good example. Explain any special term the first time you use it."),
+        ("ideas", "Brainstorm", "Help me find ideas. Give several that are really different from each other, a sentence or two for each, and finish with one question that would help narrow them down."),
+    ]
+    .map(|(id, name, text)| Instructions { id: id.into(), name: name.into(), text: text.into() })
+    .into()
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
     pub host: String,
     pub model: String,
     pub system_prompt: String,
+    pub instructions: Vec<Instructions>,
     pub temperature: f64,
     pub num_ctx: u32,
     pub show_thinking: bool,
@@ -92,6 +113,8 @@ pub struct Config {
     pub welcome_seen: bool,
     pub speech_voice: String,
     pub speech_speed: f32,
+    /// The listening model: quick or careful.
+    pub listen_model: String,
     /// The look: a Sedge theme id, "system"/"light"/"dark", and an accent color ("" = theme's).
     pub theme: String,
     pub scheme: String,
@@ -106,6 +129,7 @@ impl Default for Config {
             host: crate::ollama::DEFAULT_HOST.into(),
             model: String::new(),
             system_prompt: String::new(),
+            instructions: starters(),
             temperature: 0.7,
             num_ctx: 8192,
             show_thinking: true,
@@ -124,6 +148,7 @@ impl Default for Config {
             welcome_seen: false,
             speech_voice: "af_heart".into(),
             speech_speed: 1.0,
+            listen_model: "base".into(),
             theme: String::new(),
             scheme: String::new(),
             accent: String::new(),
@@ -185,6 +210,9 @@ pub struct Message {
     /// Files and pictures sent along. Of pictures, the saved chat holds only the name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<crate::files::Attached>,
+    /// For an answer: the files of the chat's folder it was given parts of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -208,6 +236,14 @@ pub struct Chat {
     pub updated: f64,
     #[serde(default)]
     pub messages: Vec<Message>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+    /// The id of the saved instructions this chat uses.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub instructions: String,
+    /// The folder whose documents this chat is about.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -217,7 +253,7 @@ pub const NEW_CHAT: &str = "New chat";
 impl Chat {
     pub fn new(model: &str) -> Self {
         let now = crate::now();
-        Self { id: crate::new_id(), title: NEW_CHAT.into(), model: model.into(), created: now, updated: now, messages: vec![], extra: Map::new() }
+        Self { id: crate::new_id(), title: NEW_CHAT.into(), folder: String::new(), model: model.into(), created: now, updated: now, messages: vec![], pinned: false, instructions: String::new(), extra: Map::new() }
     }
 
     pub fn has_user_message(&self) -> bool {
@@ -231,6 +267,7 @@ pub struct ChatSummary {
     pub title: String,
     pub model: String,
     pub updated: f64,
+    pub pinned: bool,
 }
 
 pub struct ChatStore {
@@ -248,7 +285,7 @@ impl ChatStore {
         self.dir.join(format!("{safe}.json"))
     }
 
-    /// Every saved chat, newest first.
+    /// Every saved chat: pinned ones, then the rest, newest first.
     pub fn list(&self) -> Vec<ChatSummary> {
         #[derive(Deserialize)]
         struct Head {
@@ -259,6 +296,8 @@ impl ChatStore {
             model: String,
             #[serde(default)]
             updated: f64,
+            #[serde(default)]
+            pinned: bool,
         }
         let mut out: Vec<ChatSummary> = std::fs::read_dir(&self.dir)
             .into_iter()
@@ -267,9 +306,9 @@ impl ChatStore {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".json"))
             .filter_map(|e| std::fs::read(e.path()).ok())
             .filter_map(|b| serde_json::from_slice::<Head>(&b).ok())
-            .map(|h| ChatSummary { id: h.id, title: h.title, model: h.model, updated: h.updated })
+            .map(|h| ChatSummary { id: h.id, title: h.title, model: h.model, updated: h.updated, pinned: h.pinned })
             .collect();
-        out.sort_by(|a, b| b.updated.total_cmp(&a.updated));
+        out.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.updated.total_cmp(&a.updated)));
         out
     }
 
@@ -280,6 +319,14 @@ impl ChatStore {
     pub fn save(&self, chat: &mut Chat) -> std::io::Result<()> {
         chat.updated = crate::now();
         write_json(&self.file(&chat.id), chat)
+    }
+
+    /// Changes a saved chat without making it the newest: its name, or whether it is pinned.
+    pub fn change(&self, id: &str, change: impl FnOnce(&mut Chat)) {
+        if let Some(mut chat) = self.load(id) {
+            change(&mut chat);
+            let _ = write_json(&self.file(id), &chat);
+        }
     }
 
     pub fn delete(&self, id: &str) {
@@ -345,6 +392,11 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("chats/abc.json")).unwrap();
         assert!(!text.contains("thinking"));
         assert!(store.load("../config").is_none());
+        store.save(&mut Chat::new("m")).unwrap();
+        assert_ne!(store.list()[0].id, "abc");
+        let updated = chat.updated;
+        store.change("abc", |c| c.pinned = true);
+        assert_eq!((store.list()[0].id.as_str(), store.list()[0].updated), ("abc", updated));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

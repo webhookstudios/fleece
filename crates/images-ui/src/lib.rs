@@ -5,6 +5,7 @@ mod app;
 mod batch;
 mod batch_view;
 mod dialogs;
+mod touch;
 pub mod view;
 mod worker;
 

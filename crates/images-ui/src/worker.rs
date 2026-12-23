@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use images_core::engine::{Engine, Outcome, Request, Step};
-use images_core::faces;
+use images_core::{faces, touch};
 use images_core::store::{Picture, without_notes};
 
 pub struct Job {
@@ -14,11 +14,26 @@ pub struct Job {
     /// Always use less graphics memory, rather than only when the card is crowded.
     pub lean: bool,
     pub requests: Vec<Request>,
+    /// Changing a finished picture, in place of making new ones.
+    pub touch: Option<Touch>,
     pub cancel: Arc<AtomicBool>,
     /// A batch carries on past a picture that fails.
     pub batch: bool,
     /// A local writing model to unload first, to make room.
     pub unload_ai: Option<String>,
+}
+
+pub struct Touch {
+    pub picture: Picture,
+    pub what: What,
+}
+
+pub enum What {
+    Fix { strokes: Vec<touch::Stroke>, req: Request, change: f32 },
+    /// Take away what was painted over.
+    Remove(Vec<touch::Stroke>),
+    /// Make it this many times as wide and high.
+    Enlarge(u32),
 }
 
 impl Job {
@@ -85,9 +100,50 @@ fn start<'a>(engine: &'a mut Option<Engine>, data: &Path, job: &Job, lean: bool,
     Ok(engine.as_mut().expect("just started"))
 }
 
+/// Fixes a spot of a finished picture, or makes it larger. The old one stays as it was.
+fn touch_up(engine: &mut Option<Engine>, data: &Path, job: &Job, t: &Touch, send: &impl Fn(Event)) -> Result<(), String> {
+    let step = |step| send(Event::Step { picture: 0, step });
+    let mut lean = job.lean;
+    let png = loop {
+        if let What::Remove(strokes) = &t.what {
+            step(Step { stage: "removing".into(), done: 0, total: 0 });
+            let png = touch::remove(data, &t.picture.png, strokes)?;
+            if job.cancel.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            break png;
+        }
+        let e = start(engine, data, job, lean, send)?;
+        let result = match &t.what {
+            What::Fix { strokes, req, change } => touch::fix(e, &t.picture.png, strokes, req, *change, &job.cancel, step),
+            What::Remove(_) => unreachable!("done above"),
+            What::Enlarge(times) => touch::enlarge(e, &t.picture.png, *times, &job.cancel, step),
+        };
+        match result? {
+            Outcome::Made(png) => break png,
+            Outcome::Crowded if !lean => {
+                *engine = None;
+                lean = true;
+            }
+            _ => return Ok(()),
+        }
+    };
+    let mut made = Picture { id: images_core::random_u64(), png: Arc::new(without_notes(&png)), saved: None, ..t.picture.clone() };
+    match &t.what {
+        What::Enlarge(times) => (made.width, made.height) = (made.width * times, made.height * times),
+        What::Fix { req, .. } => made.seed = req.seed,
+        What::Remove(_) => made.seed = images_core::random_u64() % 1_000_000_000,
+    }
+    send(Event::Made { picture: 0, made });
+    Ok(())
+}
+
 fn make(engine: &mut Option<Engine>, too_big: &mut u64, data: &Path, job: &Job, send: &impl Fn(Event)) -> Result<(), String> {
     if let Some(model) = &job.unload_ai {
         images_core::ai::unload_local(model);
+    }
+    if let Some(touch) = &job.touch {
+        return touch_up(engine, data, job, touch, send);
     }
     let mut failures = 0;
     // A new job tries the faster way again: whatever filled the card may be gone. Large sizes
@@ -143,6 +199,7 @@ fn make(engine: &mut Option<Engine>, too_big: &mut u64, data: &Path, job: &Job, 
             steps: req.steps,
             guidance: req.guidance,
             seed: req.seed,
+            added: req.start_from.is_some() || req.matching.is_some(),
         };
         send(Event::Made { picture, made });
     }

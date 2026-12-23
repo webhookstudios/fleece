@@ -85,6 +85,8 @@ pub struct Request {
     pub seed: u64,
     /// A picture to start from (a base64 PNG of the same size) and how much to change it, 0 to 1.
     pub start_from: Option<(Arc<str>, f32)>,
+    /// With `start_from`: only draw where this base64 PNG is white.
+    pub only: Option<Arc<str>>,
     pub sampler: &'static str,
     pub scheduler: &'static str,
     /// A picture that sets the face or the style.
@@ -193,6 +195,9 @@ impl Request {
         if let Some((picture, strength)) = &self.start_from {
             body["init_image"] = json!(&**picture);
             body["strength"] = json!(strength);
+            if let Some(only) = &self.only {
+                body["mask_image"] = json!(&**only);
+            }
         }
         body
     }
@@ -359,11 +364,29 @@ impl Engine {
     }
 
     /// Makes one picture.
-    pub fn generate(&mut self, req: &Request, cancel: &AtomicBool, mut step: impl FnMut(Step)) -> Result<Outcome, String> {
+    pub fn generate(&mut self, req: &Request, cancel: &AtomicBool, step: impl FnMut(Step)) -> Result<Outcome, String> {
         let (path, body) = match &req.matching {
             Some(m) => ("/sdcpp/v1/dgl/jobs", req.script(&self.model, m)),
             None => ("/sdcpp/v1/img_gen", req.body()),
         };
+        self.run(path, body, cancel, step)
+    }
+
+    /// Makes a base64 PNG four times as wide and high, with a model from the models folder.
+    pub fn upscale(&mut self, with: &str, picture: &str, cancel: &AtomicBool) -> Result<Outcome, String> {
+        let source = format!(
+            r#"fn main(reference) {{
+    large = upscale(load_upscaler("models/{with}"), image::decode(reference))
+    return {{picture = image::encode(large, format = "png")}}
+}}
+"#
+        );
+        let body = json!({"source": source, "inputs": {"reference": {"type": "bytes", "value": picture}}});
+        self.run("/sdcpp/v1/dgl/jobs", body, cancel, |_| {})
+    }
+
+    /// Hands the engine a job and waits for its picture.
+    fn run(&mut self, path: &str, body: Value, cancel: &AtomicBool, mut step: impl FnMut(Step)) -> Result<Outcome, String> {
         let job = self.post(path, body).map_err(|e| format!("The image engine refused the request: {e}"))?;
         let id = job["id"].as_str().ok_or("The image engine sent no job.")?.to_string();
         let mut asked_to_stop = false;
@@ -386,7 +409,7 @@ impl Engine {
             match job["status"].as_str() {
                 Some("completed") => {
                     // Scripts answer with "media", ordinary requests with "images".
-                    let list = if req.matching.is_some() { "media" } else { "images" };
+                    let list = if path.contains("/dgl/") { "media" } else { "images" };
                     let b64 = job["result"][list][0]["b64_json"].as_str().ok_or("The image engine sent no picture.")?;
                     let png = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())?;
                     return Ok(Outcome::Made(png));

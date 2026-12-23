@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use fleece_core::folder::Folder;
 use fleece_core::files::{self, Attached};
 use fleece_core::hub::{self, Choices, Repo, display_name};
 use fleece_core::machine::Machine;
@@ -49,6 +50,8 @@ pub enum Msg {
     Found { token: u64, result: Result<Vec<Repo>, String> },
     /// The sizes one of those models comes in.
     Sizes { id: String, result: Result<Choices, String> },
+    /// The files of the chat's folder an answer was given parts of.
+    Sources { token: u64, files: Vec<String> },
     /// A file picked for the chat was read.
     Attached(Result<Attached, String>),
 }
@@ -127,6 +130,8 @@ pub struct Dialogs {
     pub tip: Option<Tip>,
     pub remove_model: Option<String>,
     pub host_edit: String,
+    /// The saved instructions being edited, by place in the list.
+    pub instructions: Option<usize>,
     pub custom_model: String,
     pub models_tab: ModelsTab,
     pub update_ollama: Option<AskUpdate>,
@@ -153,8 +158,16 @@ pub struct FleeceApp {
     /// The files of the other chats, by chat and message. In memory only.
     held: HashMap<String, Vec<Vec<Attached>>>,
     pub attaching: usize,
+    /// The folder this chat is about, held in memory.
+    pub folder: Option<Arc<Folder>>,
     pub pictures: HashMap<u64, egui::TextureHandle>,
     pub focus_composer: bool,
+    /// A sent message being changed, and its new words.
+    pub editing: Option<(usize, String)>,
+    /// A chat being renamed in the sidebar.
+    pub renaming: Option<(String, String)>,
+    /// The answer being read aloud: its chat and place.
+    pub reading: Option<(String, usize)>,
 
     pub models: Vec<String>,
     pub details: HashMap<String, ModelDetails>,
@@ -179,6 +192,9 @@ pub struct FleeceApp {
     /// The Images tab, made the first time it is opened.
     pub images: Option<Box<images_ui::App>>,
     pub speech: Option<Box<crate::speech::Speech>>,
+    pub listen: Option<Box<crate::listen::Listen>>,
+    /// Speech shows Write down rather than Read aloud.
+    pub writing_down: bool,
     pub code: Option<CodeWs>,
     pub md: crate::markdown::Cache,
     /// When a copy button was pressed (for its check mark).
@@ -229,8 +245,12 @@ impl FleeceApp {
             attached: vec![],
             held: Default::default(),
             attaching: 0,
+            folder: None,
             pictures: HashMap::new(),
             focus_composer: true,
+            editing: None,
+            renaming: None,
+            reading: None,
             models: vec![],
             details: HashMap::new(),
             sizes: HashMap::new(),
@@ -250,6 +270,8 @@ impl FleeceApp {
             toast: None,
             images: None,
             speech: None,
+            listen: None,
+            writing_down: false,
             code: None,
             md: Default::default(),
             copied: None,
@@ -307,11 +329,19 @@ impl FleeceApp {
         }
         if let Some(speech) = &mut self.speech {
             speech.poll();
+            if !speech.reading() {
+                self.reading = None;
+            }
         }
-        if self.mode == Mode::Chat {
+        self.poll_listen();
+        if self.mode == Mode::Chat || self.mode == Mode::Speech {
             let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| Some(f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty())).collect());
             for path in dropped {
-                self.attach(path);
+                if self.mode == Mode::Speech {
+                    self.write_down(path);
+                } else {
+                    self.attach(path);
+                }
             }
         }
         while let Ok(msg) = self.rx.try_recv() {
@@ -336,7 +366,7 @@ impl FleeceApp {
     }
 
     pub fn frame_end(&mut self, ctx: &egui::Context) {
-        if self.live.is_some() || self.speech.as_ref().is_some_and(|s| s.busy()) || self.ollama.updating.is_some() || !self.downloads.is_empty() || self.code.as_ref().is_some_and(|c| c.busy()) {
+        if self.live.is_some() || self.listen.as_ref().is_some_and(|l| l.busy()) || self.speech.as_ref().is_some_and(|s| s.busy()) || self.ollama.updating.is_some() || !self.downloads.is_empty() || self.code.as_ref().is_some_and(|c| c.busy()) {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         if let Some((_, until)) = &self.toast {
@@ -350,6 +380,9 @@ impl FleeceApp {
         }
         if let Some(speech) = &mut self.speech {
             speech.shutdown();
+        }
+        if let Some(listen) = &mut self.listen {
+            listen.shutdown();
         }
         if let Some(code) = &mut self.code {
             code.shutdown();
@@ -448,6 +481,13 @@ impl FleeceApp {
             Msg::Sizes { id, result } => {
                 if let Some(slot) = self.hub.open.get_mut(&id) {
                     *slot = Some(result);
+                }
+            }
+            Msg::Sources { token, files } => {
+                if self.live.as_ref().is_some_and(|l| l.token == token)
+                    && let Some(m) = self.chat.messages.last_mut()
+                {
+                    m.sources = files;
                 }
             }
             Msg::Attached(result) => {
@@ -756,6 +796,8 @@ impl FleeceApp {
         self.cancel_for_switch();
         self.hold_files();
         self.chat = Chat::new(&self.current_model());
+        self.set_folder(None);
+        self.editing = None;
         self.pictures.clear();
         self.answer_error = None;
         self.focus_composer = true;
@@ -771,7 +813,10 @@ impl FleeceApp {
         };
         self.cancel_for_switch();
         self.hold_files();
+        let folder = chat.folder.clone();
         self.chat = chat;
+        self.set_folder(Some(folder).filter(|f| !f.is_empty()).map(Into::into));
+        self.editing = None;
         for (m, files) in self.chat.messages.iter_mut().zip(self.held.remove(id).unwrap_or_default()) {
             if !files.is_empty() {
                 m.files = files;
@@ -795,6 +840,49 @@ impl FleeceApp {
     fn hold_files(&mut self) {
         if self.chat.messages.iter().any(|m| !m.files.is_empty()) {
             self.held.insert(self.chat.id.clone(), self.chat.messages.iter().map(|m| m.files.clone()).collect());
+        }
+    }
+
+    /// Changes a chat's name or marks, on disk and on screen.
+    pub fn change_chat(&mut self, id: &str, change: impl Fn(&mut Chat)) {
+        if self.chat.id == id {
+            change(&mut self.chat);
+        }
+        self.store.change(id, change);
+        self.reload_list();
+    }
+
+    /// Saves a chat as a document, where the person says.
+    pub fn save_chat_as(&mut self, id: &str, word: bool) {
+        let chat = if self.chat.id == id { Some(self.chat.clone()) } else { self.store.load(id) };
+        let Some(chat) = chat else { return };
+        if let Some(said) = crate::save_chat::ask(&chat, word) {
+            self.toast(said.unwrap_or_else(|e| e));
+        }
+    }
+
+    /// Reads an answer aloud, or stops.
+    pub fn read_aloud(&mut self, message: usize) {
+        let this = Some((self.chat.id.clone(), message));
+        if self.reading.take() == this {
+            if let Some(s) = &mut self.speech {
+                s.stop_reading();
+            }
+            return;
+        }
+        let Some(m) = self.chat.messages.get(message) else { return };
+        let text = crate::markdown::spoken(&self.md.get(&m.content));
+        if text.trim().is_empty() {
+            self.toast("There are no words to read in this answer, only code.");
+            return;
+        }
+        let (ctx, data) = (self.ctx.clone(), self.paths.data.clone());
+        let speech = self.speech.get_or_insert_with(|| Box::new(crate::speech::Speech::new(ctx, data)));
+        if speech.read_aloud(text, &self.config.speech_voice, self.config.speech_speed) {
+            self.reading = this;
+        } else {
+            self.set_mode(Mode::Speech);
+            self.toast("Reading aloud needs the voices. Download them here first.");
         }
     }
 
@@ -825,6 +913,16 @@ impl FleeceApp {
 
     /// Reads a file to send with the next message, on a thread: a long PDF takes a moment.
     pub fn attach(&mut self, path: std::path::PathBuf) {
+        if path.is_dir() {
+            self.set_folder(Some(path));
+            return;
+        }
+        let kind = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        if speech_core::sound::KINDS.contains(&kind.as_str()) {
+            self.write_down(path);
+            self.toast("Fleece writes recordings down here. Then choose Ask about it.");
+            return;
+        }
         if self.attached.len() + self.attaching >= 8 {
             self.toast("Up to 8 files fit in one message.");
             return;
@@ -835,6 +933,37 @@ impl FleeceApp {
             let _ = tx.send(Msg::Attached(files::read(&path)));
             ctx.request_repaint();
         });
+    }
+
+    /// Points this chat at a folder of documents, or at none, and starts reading it.
+    pub fn set_folder(&mut self, path: Option<std::path::PathBuf>) {
+        if let Some(old) = self.folder.take() {
+            old.stop.store(true, Ordering::Relaxed);
+        }
+        self.chat.folder = path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        let Some(path) = path else { return };
+        let folder = Folder::new(path);
+        self.folder = Some(folder.clone());
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            if let Err(why) = folder.refresh(&AtomicBool::new(false)) {
+                let _ = tx.send(Msg::Attached(Err(why)));
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Opens a file an answer came from, or the folder it is in if opening could run it.
+    pub fn open_source(&mut self, name: &str) {
+        let path = std::path::Path::new(&self.chat.folder).join(name);
+        let kind = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        let safe = ["pdf", "docx", "txt", "md", "csv", "log"].contains(&kind.as_str());
+        let to = if safe { Some(path.as_path()) } else { path.parent() };
+        if !path.exists() {
+            self.toast(format!("{name} isn't there any more."));
+        } else if let Some(to) = to {
+            let _ = open::that_detached(to);
+        }
     }
 
     /// Can this model see pictures? None while that isn't known.
@@ -878,7 +1007,7 @@ impl FleeceApp {
         }
         self.chat.messages.push(Message { files: std::mem::take(&mut self.attached), ..Message::new("user", text) });
         if self.chat.title == NEW_CHAT {
-            self.chat.title = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(48).collect();
+            self.chat.title = title_from(text);
         }
         self.chat.model = model;
         self.generate();
@@ -890,6 +1019,26 @@ impl FleeceApp {
         }
         self.chat.messages.pop();
         self.generate();
+    }
+
+    /// Sends a changed message again. What came after it goes.
+    pub fn send_edited(&mut self) {
+        let Some((at, text)) = self.editing.take() else { return };
+        if self.live.is_some() || text.trim().is_empty() || self.current_model().is_empty() {
+            self.editing = Some((at, text));
+            return;
+        }
+        let Some(m) = self.chat.messages.get_mut(at) else { return };
+        m.content = text.trim().into();
+        self.chat.messages.truncate(at + 1);
+        self.chat.model = self.current_model();
+        self.generate();
+    }
+
+    /// What is sent first: the instructions for every chat, and the ones picked for this one.
+    fn system_prompt(&self) -> String {
+        let picked = self.config.instructions.iter().find(|i| i.id == self.chat.instructions);
+        [self.config.system_prompt.trim(), picked.map_or("", |i| i.text.trim())].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
     fn generate(&mut self) {
@@ -907,7 +1056,7 @@ impl FleeceApp {
                 v
             })
             .collect();
-        let system = self.config.system_prompt.trim();
+        let system = self.system_prompt();
         if !system.is_empty() {
             history.insert(0, json!({ "role": "system", "content": system }));
         }
@@ -922,15 +1071,33 @@ impl FleeceApp {
     /// Streams an answer on a thread; chunks and the end arrive as [`Msg`]s.
     pub fn stream(&self, target: Target, token: u64, model: String, mut messages: Vec<Value>, temperature: f64, cancel: Arc<AtomicBool>) {
         let (client, tx, ctx, caps) = (self.client(), self.tx.clone(), self.ctx.clone(), self.caps.clone());
+        let folder = self.folder.clone().filter(|_| target == Target::Chat);
+        let asked: Vec<String> = self.chat.messages.iter().rev().filter(|m| m.role == "user").take(2).map(|m| m.content.clone()).collect();
         let think = self.config.show_thinking;
         // Files need more room than Settings gives; without them, what Settings says goes.
         let mut num_ctx = self.config.num_ctx;
-        if target == Target::Chat && self.chat.messages.iter().any(|m| !m.files.is_empty()) {
-            let letters = messages.iter().map(|m| m["content"].as_str().unwrap_or("").len()).sum();
+        if target == Target::Chat && (folder.is_some() || self.chat.messages.iter().any(|m| !m.files.is_empty())) {
+            let letters = messages.iter().map(|m| m["content"].as_str().unwrap_or("").len()).sum::<usize>() + if folder.is_some() { fleece_core::folder::SENT + 3000 } else { 0 };
             let pictures = messages.iter().map(|m| m["images"].as_array().map_or(0, Vec::len)).sum();
             num_ctx = files::room(letters, pictures, num_ctx);
         }
         std::thread::spawn(move || {
+            if let Some(folder) = folder {
+                // Files changed since the last question are read again first.
+                let read = folder.refresh(&cancel);
+                if !matches!(read, Ok(true)) {
+                    let _ = tx.send(Msg::Done { target, token, stats: None, error: read.err() });
+                    ctx.request_repaint();
+                    return;
+                }
+                let question = asked.first().map_or("", String::as_str);
+                if let Some(found) = folder.find(question, asked.get(1).map_or("", String::as_str), &cancel).filter(|f| !f.files.is_empty())
+                    && let Some(m) = messages.last_mut()
+                {
+                    m["content"] = json!(found.text + m["content"].as_str().unwrap_or(""));
+                    let _ = tx.send(Msg::Sources { token, files: found.files });
+                }
+            }
             let known = caps.lock().unwrap().get(&model).cloned();
             let model_caps = known.unwrap_or_else(|| {
                 let c = client.capabilities(&model);
@@ -1034,6 +1201,9 @@ impl FleeceApp {
         if mode == Mode::Speech && self.speech.is_none() {
             self.speech = Some(Box::new(crate::speech::Speech::new(self.ctx.clone(), self.paths.data.clone())));
         }
+        if mode != Mode::Chat && let Some(l) = &mut self.listen {
+            l.leave_chat();
+        }
         self.mode = mode;
         let name = match mode {
             Mode::Chat => "chat",
@@ -1099,4 +1269,34 @@ fn graphics_memory(gl: &eframe::glow::Context) -> Option<u64> {
     }
     let kb = unsafe { gl.get_parameter_i32(DEDICATED_KB) };
     (kb > 0).then_some(kb as u64 * 1024)
+}
+
+/// A chat's title from its first message: up to 48 letters, ending on a whole word.
+fn title_from(text: &str) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        if out.chars().count() + word.chars().count() >= 48 {
+            if out.is_empty() {
+                out = word.chars().take(47).collect();
+            }
+            return out.trim_end_matches([',', ';', ':', '-']).to_string() + "…";
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::title_from;
+
+    #[test]
+    fn titles_end_on_a_whole_word() {
+        assert_eq!(title_from("  What makes\nbread rise? "), "What makes bread rise?");
+        assert_eq!(title_from("What is the reset code and how often is it serviced?"), "What is the reset code and how often is it…");
+        assert_eq!(title_from(&"x".repeat(90)).chars().count(), 48);
+    }
 }

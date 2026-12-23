@@ -94,6 +94,8 @@ pub struct App {
     pub leave_out: bool,
     pub more: bool,
     pub running: Option<Running>,
+    /// Painting over a spot of the picture being shown.
+    pub fixing: Option<crate::touch::Fixing>,
     pub error: Option<String>,
     pub download: Option<Download>,
     pub model: Option<PathBuf>,
@@ -149,6 +151,7 @@ impl App {
             leave_out: false,
             more: false,
             running: None,
+            fixing: None,
             error: None,
             download: None,
             model,
@@ -196,6 +199,7 @@ impl App {
         }
         if shown && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter)) {
             match self.tab {
+                Tab::Create if self.is_fixing() => self.fix(),
                 Tab::Create => self.generate(),
                 Tab::Batch => self.chat(),
             }
@@ -348,6 +352,7 @@ impl App {
                 guidance,
                 seed: seed.wrapping_add(i),
                 start_from: start_from.clone(),
+                only: None,
                 mend_faces: if matching.is_none() { self.config.mend_faces } else { 0 },
                 matching: matching.clone(),
                 sampler: how.sampler,
@@ -356,7 +361,7 @@ impl App {
             .collect();
         let cancel = Arc::new(AtomicBool::new(false));
         self.running = Some(Running { cancel: cancel.clone(), started: Instant::now(), count: requests.len(), made: 0, step: Step::default(), loading: false, rows: None });
-        let _ = self.worker.send(Command::Make(Job { model, lean: self.config.always_save_memory, requests, cancel, batch: false, unload_ai: self.host_model.clone() }));
+        let _ = self.worker.send(Command::Make(Job { model, lean: self.config.always_save_memory, requests, touch: None, cancel, batch: false, unload_ai: self.host_model.clone() }));
         self.save_config();
     }
 
@@ -398,6 +403,7 @@ impl App {
                         self.batch_made(row, made.png.clone());
                     } else {
                         self.history.add(made);
+                        self.fixing = None;
                         self.selected = 0;
                     }
                 }

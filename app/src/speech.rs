@@ -170,6 +170,25 @@ impl Speech {
         }
     }
 
+    /// Reads an answer from Chat aloud, leaving the person's own speech as it is. False when the
+    /// voices aren't here yet.
+    pub fn read_aloud(&mut self, text: String, voice: &str, speed: f32) -> bool {
+        if self.ready {
+            self.say(text, voices::find(voice), speed, true);
+        }
+        self.ready
+    }
+
+    pub fn reading(&self) -> bool {
+        self.making.as_ref().is_some_and(|m| m.sample) || self.sample.as_ref().is_some_and(|t| t.playing())
+    }
+
+    pub fn stop_reading(&mut self) {
+        if self.reading() {
+            self.stop();
+        }
+    }
+
     pub fn shutdown(&mut self) {
         self.stop();
         self.player.close();
@@ -232,7 +251,7 @@ fn work(ctx: egui::Context, data: PathBuf, jobs: Receiver<Say>, events: Sender<E
     }
 }
 
-fn clock(seconds: f32) -> String {
+pub fn clock(seconds: f32) -> String {
     format!("{}:{:02}", seconds as u32 / 60, seconds as u32 % 60)
 }
 
@@ -246,10 +265,20 @@ pub fn window(app: &mut FleeceApp, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.add_space(4.0);
-                ui.label(kit::display("Speech", 18.0));
+                for (on, label, tip) in [(false, "Read aloud", "Words into speech"), (true, "Write down", "Speech into words")] {
+                    let look = RichText::new(label).family(crate::app::bold_family());
+                    if ui.add(egui::Button::selectable(app.writing_down == on, look).min_size(Vec2::new(0.0, 30.0))).on_hover_text(tip).clicked() {
+                        app.writing_down = on;
+                    }
+                }
                 crate::chat_view::header_end(app, ui, |_, _| {});
             });
         });
+    if app.writing_down {
+        crate::listen::page(app, ui);
+        crate::chat_view::toast(app, ui);
+        return;
+    }
     let Some(mut speech) = app.speech.take() else { return };
     if speech.ready {
         voice_panel(app, &mut speech, ui);

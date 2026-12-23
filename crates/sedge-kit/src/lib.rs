@@ -228,17 +228,22 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     style.spacing.button_padding = Vec2::new(12.0, 6.0);
     style.spacing.interact_size.y = 30.0;
     style.spacing.menu_margin = Margin::same(8);
+    style.spacing.window_margin = Margin::symmetric(18, 14);
     style.spacing.scroll.floating = true;
     style.spacing.scroll.bar_width = 8.0;
     style.interaction.selectable_labels = false;
 
     let mut v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-    v.override_text_color = Some(p.fg);
+    // No override: it would also color the words on selected buttons, which sit on the accent.
+    v.override_text_color = None;
     v.weak_text_color = Some(p.muted);
     v.panel_fill = p.window_bg;
     v.window_fill = p.popover_bg;
     v.faint_bg_color = p.card_bg;
     v.extreme_bg_color = p.view_bg;
+    if !p.dark {
+        v.text_edit_bg_color = Some(mix(p.popover_bg, p.fg, 0.055)); // else white on white
+    }
     v.hyperlink_color = p.accent;
     v.window_stroke = Stroke::new(1.0, p.line);
     v.window_corner_radius = CornerRadius::same(14);
@@ -264,10 +269,15 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
         w.expansion = 0.0;
     }
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.fg);
-    v.widgets.inactive.fg_stroke = Stroke::new(1.5, mix(p.fg, p.window_bg, 0.1));
+    v.widgets.inactive.fg_stroke = Stroke::new(1.5, p.fg);
     style.visuals = v;
     ctx.set_global_style(style);
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("sedge-palette"), *p));
+}
+
+/// A window over the rest, with room around what is in it. egui's own is as tight as a menu.
+pub fn modal(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) -> egui::Modal {
+    egui::Modal::new(egui::Id::unique(id)).frame(egui::Frame::popup(&ctx.global_style()).inner_margin(Margin::same(20)))
 }
 
 /// The palette last applied with [`apply`].

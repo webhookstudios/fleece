@@ -14,6 +14,10 @@ Fleece 2.0 is a rewrite in Rust. It is one small program with everything built i
 
 - Streamed answers with formatted text, lists, tables and highlighted code blocks with Copy and **Open in Code mode** buttons.
 - **Ask about files and pictures:** drop them on the window or use the paper clip. PDFs, Word documents (.docx), text and code work with any model; pictures need a model that can see them, and Fleece says which of yours can. The words of documents are saved with the chat; pictures never are.
+- **Ask about a whole folder:** the folder button points a chat at a folder of PDFs, Word documents and text. For each question Fleece finds the parts that share its words and sends them to the model, and the answer lists the files it looked in. It reads the folder into memory, never changes it, and picks up files you change. It looks for words rather than meaning, so ask with words the documents would use. Scanned pages have no words to find.
+- **Talk instead of typing** with the microphone button. Your words land in the message box, so you can check them before sending.
+- **Saved instructions** you write once and pick for a chat.
+- **Edit and resend** a message, have an answer **read aloud**, **rename** or **pin** a chat, or save it as Word or Markdown.
 - **Switch models** from the box where you type.
 - **Download models** without the terminal, from small ones to 120B. Each shows whether it runs fast, well, slowly or not at all on your computer.
 - **Search Hugging Face** for community models and pick a size. Ollama does the downloading, so models split into several files aren't available yet.
@@ -58,6 +62,8 @@ Type a description and get a picture, made on your own graphics card.
 - **Create** one to four pictures, or **Batch**: a model in Ollama writes a list of descriptions you can edit, then makes them all.
 - **Start from a picture** to keep its layout, its style or a face.
 - **Better faces** finds small faces in a finished picture, draws each again up close and blends it back in, in the colors and light of the body it belongs to. It adds about a quarter of a picture's time for each face, works on up to six, and can be turned off. **Extra** goes over each face a second time, closer, which takes twice as long. It isn't used when matching a face or style.
+- **Fix part** of a finished picture, or of one you open: paint over a spot and say what should be there, choose **Take it away** to fill in what was behind it, or **Tidy it up** to have it drawn better. The rest of the picture isn't touched. It works best when you cover the whole thing and a little around it. Taking things away needs a 208 MB add-on, [LaMa](https://huggingface.co/Carve/LaMa-ONNX), and no graphics card.
+- **Enlarge** a picture two or four times with a 67 MB add-on, [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN).
 - Needs a graphics card with Vulkan (8 GB or more); on Linux, Ubuntu 24.04 or newer.
 
 **Private by design.** Pictures and the words for them are held in memory only. A picture is written to disk only when you save it, and saved pictures carry no description or settings inside them. In a batch, file names come from the pictures' titles, and **Save all** can add a `catalog.csv` with the descriptions, which is off unless you turn it on. Nothing you type or make is sent anywhere, and Ollama's cloud models are never offered here.
@@ -70,6 +76,8 @@ Type, paste or open some text and hear it in one of 13 natural voices, American 
 - English only for now.
 - The voices come from [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) under the Apache 2.0 license. The speech you make is yours to use, also in paid work.
 - Text and speech are kept in memory only, unless you save them.
+
+**Write down** does the opposite: open a recording or a video, or use the microphone, and get text with times that you can copy, save as text or subtitles, or ask about in Chat. Choose **Quick** (78 MB) or **Careful** (250 MB), both versions of [Whisper](https://huggingface.co/openai/whisper-small) under the Apache 2.0 license. Recordings are never kept.
 
 ## Private, online or offline
 

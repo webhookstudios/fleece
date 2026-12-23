@@ -8,6 +8,7 @@ pub mod faces;
 pub mod model;
 pub mod safety;
 pub mod store;
+pub mod touch;
 
 pub fn random_u64() -> u64 {
     let mut b = [0u8; 8];

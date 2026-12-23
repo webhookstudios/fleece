@@ -12,7 +12,9 @@ mod dialogs;
 mod editor;
 mod images_view;
 mod markdown;
+mod listen;
 mod policies;
+mod save_chat;
 mod shots;
 mod speech;
 
@@ -134,7 +136,7 @@ fn main() -> eframe::Result {
         .with_title("Fleece")
         .with_app_id(APP_ID)
         .with_inner_size([1320.0, 840.0])
-        .with_min_inner_size([640.0, 480.0]);
+        .with_min_inner_size([880.0, 560.0]);
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon);
     }

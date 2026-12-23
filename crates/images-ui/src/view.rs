@@ -253,6 +253,10 @@ pub(crate) fn go_button(ui: &mut Ui, text: String, enabled: bool) -> egui::Respo
 }
 
 fn prompt_bar(app: &mut App, ui: &mut Ui) {
+    if app.is_fixing() {
+        crate::touch::bar(app, ui);
+        return;
+    }
     if let Some(file) = ui.input(|i| i.raw.dropped_files.iter().find_map(|f| Some(f.path().to_path_buf()).filter(|p| p.is_file()))) {
         app.reference = Some(file);
     }
@@ -280,6 +284,11 @@ fn prompt_bar(app: &mut App, ui: &mut Ui) {
                 if !app.leave_out {
                     app.config.negative.clear();
                 }
+            }
+            ui.add_space(8.0);
+            let own = egui::Button::new(format!("{}  Fix a picture", icons::PAINT_BRUSH)).frame(false);
+            if ui.add_enabled(app.running.is_none(), own).on_hover_text("Open one of your own to fix part of it or make it larger.\nYour file is never changed. Use pictures of people only with their agreement.").clicked() {
+                app.open_own();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match &app.running {
                 None => {
@@ -370,11 +379,16 @@ fn stage(app: &mut App, ui: &mut Ui) {
     if let Some(r) = &app.running {
         let which = if r.count > 1 { format!("Picture {} of {} · ", (r.made + 1).min(r.count), r.count) } else { String::new() };
         let face = r.step.stage.starts_with("face");
-        let sampling = (r.step.stage == "sampling" || face) && r.step.total > 0;
+        let larger = r.step.stage == "enlarging";
+        let sampling = (r.step.stage == "sampling" || face || larger) && r.step.total > 0;
         let text = if r.loading {
             "Loading the model…".to_string()
         } else if face {
             format!("{which}Improving {}…", r.step.stage)
+        } else if r.step.stage == "removing" {
+            "Taking it away…".into()
+        } else if larger {
+            format!("Making it larger, part {} of {}…", r.step.done + 1, r.step.total)
         } else if sampling {
             format!("{which}Step {} of {}", r.step.done, r.step.total)
         } else if r.step.stage.contains("decod") {
@@ -382,13 +396,16 @@ fn stage(app: &mut App, ui: &mut Ui) {
         } else {
             format!("{which}Getting ready…")
         };
-        let fraction = if sampling { r.step.done as f32 / r.step.total as f32 } else { 0.0 };
+        let along = sampling.then(|| r.step.done as f32 / r.step.total as f32);
+        let mut stop = false;
         ui.horizontal(|ui| {
-            ui.spinner();
+            stop = kit::progress_ring(ui, along, "Stop").clicked();
             ui.label(text);
             ui.label(RichText::new(format!("{} s", r.started.elapsed().as_secs())).color(p.muted));
         });
-        ui.add(egui::ProgressBar::new(fraction).desired_height(6.0).fill(p.accent_bg));
+        if stop {
+            app.cancel();
+        }
         ui.add_space(8.0);
     }
     let Some(picture) = app.current().cloned() else {
@@ -404,13 +421,15 @@ fn stage(app: &mut App, ui: &mut Ui) {
             if kit::icon_button(ui, icons::COPY, "Copy").clicked() {
                 app.copy_current();
             }
-            if kit::icon_button(ui, icons::ARROW_COUNTER_CLOCKWISE, "Use these words and settings again").clicked() {
+            crate::touch::buttons(app, ui, &picture);
+            if !picture.prompt.is_empty() && kit::icon_button(ui, icons::ARROW_COUNTER_CLOCKWISE, "Use these words and settings again").clicked() {
                 app.reuse();
             }
             if kit::icon_button(ui, icons::TRASH, "Remove from the app").clicked() {
                 app.discard_current();
             }
-            ui.add(egui::Label::new(RichText::new(format!("{} × {} · seed {} · {}", picture.width, picture.height, picture.seed, picture.prompt)).size(12.5).color(p.muted)).truncate());
+            let about = if picture.prompt.is_empty() { "your picture".into() } else { format!("seed {} · {}", picture.seed, picture.prompt) };
+            ui.add(egui::Label::new(RichText::new(format!("{} × {} · {about}", picture.width, picture.height)).size(12.5).color(p.muted)).truncate());
         });
     });
     let area = ui.available_rect_before_wrap();
@@ -420,7 +439,9 @@ fn stage(app: &mut App, ui: &mut Ui) {
             let scale = (area.width() / s.x).min(area.height() / s.y).min(1.0);
             let rect = Rect::from_center_size(area.center(), s * scale);
             egui::Image::new(&t).corner_radius(CornerRadius::same(12)).paint_at(ui, rect);
-            if download_corner(ui, rect, 34.0, "main", picture.saved.is_some()) {
+            if app.is_fixing() {
+                crate::touch::paint(app, ui, rect);
+            } else if download_corner(ui, rect, 34.0, "main", picture.saved.is_some()) {
                 app.save_history(app.selected);
             }
         }
@@ -565,7 +586,7 @@ fn setup_card(app: &mut App, ui: &mut Ui, muted: Color32) {
 }
 
 pub(crate) fn gb(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / 1e9)
+    if bytes < 950_000_000 { format!("{:.0} MB", bytes as f64 / 1e6) } else { format!("{:.1} GB", bytes as f64 / 1e9) }
 }
 
 /// The running download, with a way to stop it.

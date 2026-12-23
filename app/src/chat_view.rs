@@ -53,7 +53,14 @@ pub fn window(app: &mut FleeceApp, ui: &mut Ui) {
 /// the main menu). `extra` draws right-to-left, before the menu.
 pub fn header_end(app: &mut FleeceApp, ui: &mut Ui, extra: impl FnOnce(&mut FleeceApp, &mut Ui)) {
     let rect = ui.max_rect();
-    let center = egui::Rect::from_center_size(rect.center(), Vec2::new(348.0, 34.0));
+    // In the middle, or further left when the buttons at the end need the room.
+    let end = match app.mode {
+        Mode::Code => 275.0,
+        Mode::Images => 255.0,
+        _ => 80.0,
+    } + if app.config.offline { 70.0 } else { 0.0 };
+    let x = rect.center().x.min(rect.right() - end - 174.0);
+    let center = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::new(348.0, 34.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(center), |ui| mode_switch(app, ui));
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let menu = kit::icon_button(ui, icons::LIST, "Main menu");
@@ -83,7 +90,7 @@ fn mode_switch(app: &mut FleeceApp, ui: &mut Ui) {
     let rect = ui.max_rect();
     ui.painter().rect_filled(rect, CornerRadius::same(10), kit::mix(p.view_bg, p.fg, if p.dark { 0.08 } else { 0.07 }));
     let part = rect.width() / 4.0;
-    for (i, (mode, label, tip)) in [(Mode::Chat, "Chat", "Chat with a model"), (Mode::Code, "Code", "Edit and run code with the assistant beside you"), (Mode::Images, "Images", "Make pictures from words on this computer"), (Mode::Speech, "Speech", "Turn words into natural speech on this computer")].into_iter().enumerate() {
+    for (i, (mode, label, tip)) in [(Mode::Chat, "Chat", "Chat with a model"), (Mode::Code, "Code", "Edit and run code with the assistant beside you"), (Mode::Images, "Images", "Make pictures from words on this computer"), (Mode::Speech, "Speech", "Words into natural speech, and speech into words, on this computer")].into_iter().enumerate() {
         let r = egui::Rect::from_min_size(rect.min + Vec2::new(i as f32 * part, 0.0), Vec2::new(part, rect.height())).shrink(3.0);
         let resp = ui.interact(r, ui.scope_id().with(label), Sense::click()).on_hover_text(tip);
         let on = app.mode == mode;
@@ -193,20 +200,34 @@ fn sidebar(app: &mut FleeceApp, ui: &mut Ui) {
         let today = now.date_naive().and_hms_opt(0, 0, 0).and_then(|d| d.and_local_timezone(chrono::Local).single()).map(|d| d.timestamp() as f64).unwrap_or(0.0);
         let mut last_bucket = "";
         let mut open = None;
-        let mut delete = None;
+        let mut act = None;
+        let mut renaming = app.renaming.take();
         for c in &app.chats {
             if !q.is_empty() && !c.title.to_lowercase().contains(&q) {
                 continue;
             }
-            let bucket = fleece_core::store::bucket(c.updated, 0.0, today);
+            let bucket = if c.pinned { "Pinned" } else { fleece_core::store::bucket(c.updated, 0.0, today) };
             if bucket != last_bucket {
                 ui.add_space(if last_bucket.is_empty() { 2.0 } else { 10.0 });
                 ui.label(RichText::new(bucket.to_uppercase()).size(11.5).strong().color(p.muted));
                 last_bucket = bucket;
             }
+            if let Some((_, name)) = renaming.as_mut().filter(|(id, _)| *id == c.id) {
+                let r = ui.add(egui::TextEdit::singleline(name).id(egui::Id::unique("rename-chat")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)));
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    act = Some((c.id.clone(), Act::Keep));
+                } else if r.lost_focus() {
+                    act = Some((c.id.clone(), Act::Rename(name.trim().into())));
+                } else {
+                    r.request_focus();
+                }
+                continue;
+            }
             let selected = c.id == app.chat.id;
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
-            let hovered = ui.rect_contains_pointer(rect);
+            // Its menu keeps it lit while open.
+            let menu = egui::Id::unique(("chat-menu", &c.id));
+            let hovered = ui.rect_contains_pointer(rect) || egui::Popup::is_id_open(ui.ctx(), menu);
             if selected || hovered {
                 ui.painter().rect_filled(rect, CornerRadius::same(8), if selected { kit::mix(p.sidebar_bg, p.fg, 0.12) } else { p.hover });
             }
@@ -223,17 +244,15 @@ fn sidebar(app: &mut FleeceApp, ui: &mut Ui) {
             }
             ui.painter().text(rect.left_center() + Vec2::new(10.0, 0.0), egui::Align2::LEFT_CENTER, job_title, FontId::proportional(14.0), p.fg);
             if hovered {
-                let del = egui::Rect::from_center_size(rect.right_center() - Vec2::new(18.0, 0.0), Vec2::splat(26.0));
-                let dr = ui.interact(del, ui.scope_id().with(("del", &c.id)), Sense::click()).on_hover_text("Delete chat");
-                if dr.hovered() {
-                    ui.painter().circle_filled(del.center(), 13.0, kit::mix(p.sidebar_bg, p.fg, 0.18));
+                let at = egui::Rect::from_center_size(rect.right_center() - Vec2::new(18.0, 0.0), Vec2::splat(26.0));
+                let more = ui.interact(at, ui.scope_id().with(("more", &c.id)), Sense::click()).on_hover_text("Rename, pin, save or delete");
+                if more.hovered() {
+                    ui.painter().circle_filled(at.center(), 13.0, kit::mix(p.sidebar_bg, p.fg, 0.18));
                 }
-                ui.painter().text(del.center(), egui::Align2::CENTER_CENTER, icons::TRASH, FontId::proportional(15.0), p.muted);
-                if dr.clicked() {
-                    delete = Some(c.id.clone());
-                    continue;
-                }
+                ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, icons::DOTS_THREE, FontId::proportional(18.0), p.muted);
+                egui::Popup::menu(&more).id(menu).show(|ui| chat_menu(ui, c, &mut act));
             }
+            resp.context_menu(|ui| chat_menu(ui, c, &mut act));
             if resp.clicked() && !selected {
                 open = Some(c.id.clone());
             }
@@ -242,13 +261,49 @@ fn sidebar(app: &mut FleeceApp, ui: &mut Ui) {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| ui.label(RichText::new("Your chats appear here.").color(p.muted)));
         }
-        if let Some(id) = delete {
-            app.delete_chat(&id);
+        if act.is_some() {
+            renaming = None;
+        }
+        app.renaming = renaming;
+        if let Some((id, act)) = act {
+            match act {
+                Act::Delete => app.delete_chat(&id),
+                Act::Pin(on) => app.change_chat(&id, |c| c.pinned = on),
+                Act::Save(word) => app.save_chat_as(&id, word),
+                Act::Ask(name) => app.renaming = Some((id, name)),
+                Act::Rename(name) if !name.is_empty() => app.change_chat(&id, |c| c.title = name.clone()),
+                Act::Rename(_) | Act::Keep => {}
+            }
         } else if let Some(id) = open {
             app.open_chat(&id);
         }
     });
     policies_link(app, ui);
+}
+
+/// What a chat's menu asked for.
+enum Act {
+    Ask(String),
+    Rename(String),
+    Keep,
+    Pin(bool),
+    Save(bool),
+    Delete,
+}
+
+fn chat_menu(ui: &mut Ui, c: &fleece_core::ChatSummary, act: &mut Option<(String, Act)>) {
+    let mut item = |ui: &mut Ui, icon: &str, label: &str, a: Act| {
+        if ui.button(format!("{icon}  {label}")).clicked() {
+            *act = Some((c.id.clone(), a));
+            ui.close();
+        }
+    };
+    item(ui, icons::PENCIL_SIMPLE, "Rename", Act::Ask(c.title.clone()));
+    item(ui, icons::PUSH_PIN, if c.pinned { "Unpin" } else { "Pin to the top" }, Act::Pin(!c.pinned));
+    item(ui, icons::FILE_DOC, "Save as Word", Act::Save(true));
+    item(ui, icons::FILE_TEXT, "Save as Markdown", Act::Save(false));
+    ui.separator();
+    item(ui, icons::TRASH, "Delete", Act::Delete);
 }
 
 /// The small "Policies" link at the bottom left.
@@ -324,7 +379,8 @@ fn welcome(app: &mut FleeceApp, ui: &mut Ui) {
 
 fn conversation(app: &mut FleeceApp, ui: &mut Ui) {
     let p = kit::palette(ui.ctx());
-    let dock_h = if app.attached.is_empty() && app.attaching == 0 { 130.0 } else { 238.0 };
+    let files = !app.attached.is_empty() || app.attaching > 0;
+    let dock_h = if files { 238.0 } else { 130.0 } + if app.folder.is_some() { 42.0 } else { 0.0 };
     let mut click = None;
     let mut regen = false;
     egui::ScrollArea::vertical()
@@ -341,7 +397,7 @@ fn conversation(app: &mut FleeceApp, ui: &mut Ui) {
                     let m = app.chat.messages[i].clone();
                     if m.role == "user" {
                         sent_files(app, ui, i, &m.files);
-                        user_bubble(ui, &m.content, 0.75);
+                        sent_message(app, ui, i, &m.content);
                     } else {
                         let live = app.live.is_some() && i == n - 1;
                         assistant(app, ui, i, &m, live, last_assistant == Some(i), &mut click, &mut regen);
@@ -425,7 +481,44 @@ fn sent_files(app: &mut FleeceApp, ui: &mut Ui, message: usize, files: &[Attache
 }
 
 /// The files waiting in the message box, and a way out when the model can't see pictures.
+/// The folder this chat is about, and how far along reading it is.
+fn folder_chip(app: &mut FleeceApp, ui: &mut Ui) {
+    let Some(f) = app.folder.clone() else { return };
+    let p = kit::palette(ui.ctx());
+    let get = |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::Relaxed);
+    let ready = f.ready.load(std::sync::atomic::Ordering::Relaxed);
+    ui.horizontal(|ui| {
+        ui.set_height(34.0);
+        ui.label(RichText::new(icons::FOLDER_OPEN).size(17.0).color(p.accent));
+        ui.scope(|ui| {
+            ui.set_max_width(260.0);
+            ui.add(egui::Label::new(f.name()).truncate()).on_hover_text(f.root.display().to_string());
+        });
+        let note = if !ready {
+            ui.add(egui::Spinner::new().size(14.0).color(p.muted));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+            match get(&f.total) {
+                0 => "Looking inside…".to_string(),
+                all => format!("Reading {} of {all}…", get(&f.done)),
+            }
+        } else {
+            match get(&f.read) {
+                0 => "No PDFs, Word documents or text files here".into(),
+                1 => "1 document".into(),
+                n => format!("{n} documents"),
+            }
+        };
+        let more = if f.cut.load(std::sync::atomic::Ordering::Relaxed) { ", as much as fits" } else { "" };
+        ui.label(RichText::new(format!("{note}{more}")).size(13.0).color(p.muted));
+        if kit::icon_button_sized(ui, icons::X, "Stop asking about this folder", 13.0, app.live.is_none(), None).clicked() {
+            app.set_folder(None);
+        }
+    });
+    ui.add_space(4.0);
+}
+
 fn waiting_files(app: &mut FleeceApp, ui: &mut Ui) {
+    folder_chip(app, ui);
     if app.attached.is_empty() && app.attaching == 0 {
         return;
     }
@@ -487,6 +580,55 @@ fn attach_button(app: &mut FleeceApp, ui: &mut Ui) {
     }
 }
 
+fn folder_button(app: &mut FleeceApp, ui: &mut Ui) {
+    if kit::icon_button_sized(ui, icons::FOLDER_OPEN, "Ask about a whole folder of documents.\nThey are read on this computer and never changed.", 18.0, app.live.is_none(), None).clicked()
+        && let Some(path) = rfd::FileDialog::new().pick_folder()
+    {
+        app.set_folder(Some(path));
+    }
+}
+
+/// A message the person sent, which can be changed and sent again.
+fn sent_message(app: &mut FleeceApp, ui: &mut Ui, i: usize, text: &str) {
+    let p = kit::palette(ui.ctx());
+    if app.editing.as_ref().is_some_and(|(at, _)| *at == i) {
+        let mut done = None;
+        let later = app.chat.messages.len() > i + 2;
+        egui::Frame::new().fill(kit::mix(p.view_bg, p.fg, 0.08)).corner_radius(CornerRadius::same(18)).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+            let (_, words) = app.editing.as_mut().unwrap();
+            egui::ScrollArea::vertical().id_salt("edit-message").max_height(260.0).show(ui, |ui| {
+                ui.add(egui::TextEdit::multiline(words).frame(egui::Frame::NONE).desired_rows(2).desired_width(f32::INFINITY).font(FontId::proportional(15.0)));
+            });
+            ui.add_space(6.0);
+            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), 34.0), Layout::right_to_left(Align::Center), |ui| {
+                if kit::suggested_button(ui, "Send again").clicked() {
+                    done = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    done = Some(false);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.label(RichText::new(if later { "Everything after this message is replaced." } else { "The answer is replaced." }).size(12.5).color(p.muted));
+                });
+            });
+        });
+        match done {
+            Some(true) => app.send_edited(),
+            Some(false) => app.editing = None,
+            None => {}
+        }
+        return;
+    }
+    user_bubble(ui, text, 0.75);
+    if app.live.is_none() {
+        ui.with_layout(Layout::top_down(Align::Max), |ui| {
+            if kit::icon_button_sized(ui, icons::PENCIL_SIMPLE, "Change and send again", 14.0, true, None).clicked() {
+                app.editing = Some((i, text.into()));
+            }
+        });
+    }
+}
+
 pub fn user_bubble(ui: &mut Ui, text: &str, max: f32) {
     let p = kit::palette(ui.ctx());
     ui.with_layout(Layout::top_down(Align::Max), |ui| {
@@ -544,6 +686,20 @@ fn assistant(app: &mut FleeceApp, ui: &mut Ui, i: usize, m: &fleece_core::Messag
             ui.label(RichText::new(e).color(Color32::from_rgb(0xd0, 0x4a, 0x3a)));
         }
     }
+    if !live && !m.content.is_empty() && !m.sources.is_empty() {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(RichText::new("Looked in").size(13.0).color(p.muted)).on_hover_text("The files whose words were given to the model for this answer.");
+            for name in &m.sources {
+                let b = egui::Button::new(RichText::new(format!("{}  {name}", icons::FILE_TEXT)).size(13.0)).min_size(Vec2::new(0.0, 26.0));
+                if ui.add(b).on_hover_text("Open it").clicked() {
+                    app.open_source(name);
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
     if !live && !m.content.is_empty() {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -552,6 +708,10 @@ fn assistant(app: &mut FleeceApp, ui: &mut Ui, i: usize, m: &fleece_core::Messag
             if kit::icon_button_sized(ui, if fresh { icons::CHECK } else { icons::COPY }, "Copy", 15.0, true, None).clicked() {
                 ui.ctx().copy_text(m.content.clone());
                 app.copied = Some((id, std::time::Instant::now()));
+            }
+            let reading = app.reading.as_ref().is_some_and(|(chat, at)| *chat == app.chat.id && *at == i);
+            if kit::icon_button_sized(ui, if reading { icons::STOP } else { icons::SPEAKER_HIGH }, if reading { "Stop reading" } else { "Read aloud" }, 15.0, true, None).clicked() {
+                app.read_aloud(i);
             }
             if last && app.live.is_none() && kit::icon_button_sized(ui, icons::ARROW_CLOCKWISE, "Try again", 15.0, true, None).clicked() {
                 *regen = true;
@@ -597,7 +757,10 @@ fn composer(app: &mut FleeceApp, ui: &mut Ui, rows: usize) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 attach_button(app, ui);
+                folder_button(app, ui);
+                crate::listen::mic(app, ui);
                 model_picker(app, ui);
+                instructions_picker(app, ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let (icon, tip) = if app.live.is_some() { (icons::STOP, "Stop") } else { (icons::ARROW_UP, "Send") };
                     if kit::accent_button(ui, icon, tip, 36.0).clicked() {
@@ -639,12 +802,39 @@ fn model_picker(app: &mut FleeceApp, ui: &mut Ui) {
     });
 }
 
+/// Saved instructions for this chat.
+fn instructions_picker(app: &mut FleeceApp, ui: &mut Ui) {
+    let current = app.config.instructions.iter().find(|i| i.id == app.chat.instructions).map(|i| i.name.clone());
+    let mut pick = None;
+    ui.add_enabled_ui(app.live.is_none(), |ui| {
+        let r = egui::ComboBox::from_id_salt("instructions-pick").selected_text(current.as_deref().unwrap_or("No instructions")).height(320.0).show_ui(ui, |ui| {
+            if ui.selectable_label(current.is_none(), "No instructions").clicked() {
+                pick = Some(String::new());
+            }
+            for i in &app.config.instructions {
+                if ui.selectable_label(i.id == app.chat.instructions, &i.name).clicked() {
+                    pick = Some(i.id.clone());
+                }
+            }
+            ui.separator();
+            if ui.button(format!("{}  Add or change…", icons::PENCIL_SIMPLE)).clicked() {
+                app.dialogs.instructions = Some(0);
+            }
+        });
+        r.response.on_hover_text("How the model should answer in this chat");
+    });
+    if let Some(id) = pick {
+        let chat = app.chat.id.clone();
+        app.change_chat(&chat, |c| c.instructions = id.clone());
+    }
+}
+
 pub fn toast(app: &FleeceApp, ui: &mut Ui) {
     let Some((text, _)) = &app.toast else { return };
     let p = kit::palette(ui.ctx());
     egui::Area::new(egui::Id::unique("toast"))
         .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -40.0))
+        .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 60.0))
         .show(ui.ctx(), |ui| {
             egui::Frame::new()
                 .fill(if p.dark { kit::mix(p.popover_bg, p.fg, 0.1) } else { kit::mix(p.fg, p.window_bg, 0.1) })

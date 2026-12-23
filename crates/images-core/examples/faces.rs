@@ -18,7 +18,7 @@ fn main() {
     let path = model::find(&data, "", pack.id).unwrap();
     let stop = Default::default();
     let mut e = Engine::start(&find(&data).unwrap(), &data, &path, false, &stop).unwrap();
-    let req = Request { prompt: a[4].clone(), negative: String::new(), width: 1024, height: 1024, enlarge: None, steps: how.steps[1], guidance: how.guidance.unwrap_or(5.0), seed: a[3].parse().unwrap(), start_from: None, sampler: how.sampler, scheduler: how.scheduler, matching: None, mend_faces: std::env::var("PASSES").map_or(1, |p| p.parse().unwrap()) };
+    let req = Request { prompt: a[4].clone(), negative: String::new(), width: 1024, height: 1024, enlarge: None, steps: how.steps[1], guidance: how.guidance.unwrap_or(5.0), seed: a[3].parse().unwrap(), start_from: None, only: None, sampler: how.sampler, scheduler: how.scheduler, matching: None, mend_faces: std::env::var("PASSES").map_or(1, |p| p.parse().unwrap()) };
     let t = std::time::Instant::now();
     let before = format!("{}/before-{}.png", a[2], a[3]);
     let png = std::fs::read(&before).unwrap_or_else(|_| {

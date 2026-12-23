@@ -7,6 +7,7 @@ pub mod agent;
 pub mod assistant;
 pub mod edits;
 pub mod files;
+pub mod folder;
 pub mod hub;
 pub mod machine;
 pub mod ollama;

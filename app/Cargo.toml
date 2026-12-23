@@ -28,6 +28,7 @@ trash.workspace = true
 image.workspace = true
 base64.workspace = true
 dirs.workspace = true
+zip.workspace = true
 
 [build-dependencies]
 # Only does anything when building for Windows (the program's icon).

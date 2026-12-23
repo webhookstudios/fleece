@@ -53,6 +53,31 @@ impl Cache {
     }
 }
 
+/// The words of an answer, to be read aloud. Code is left out.
+pub fn spoken(blocks: &[Block]) -> String {
+    fn line(spans: &[Span]) -> String {
+        spans.iter().map(|s| s.text.as_str()).collect()
+    }
+    fn walk(blocks: &[Block], out: &mut Vec<String>) {
+        for b in blocks {
+            match b {
+                Block::Para(s) | Block::Heading(_, s) => out.push(line(s)),
+                Block::Quote(inner) => walk(inner, out),
+                Block::List { items, .. } => items.iter().for_each(|i| walk(i, out)),
+                Block::Table { head, rows } => {
+                    for row in std::iter::once(head).chain(rows) {
+                        out.push(row.iter().map(|c| line(c)).collect::<Vec<_>>().join(", ") + ".");
+                    }
+                }
+                Block::Code { .. } | Block::Rule => {}
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(blocks, &mut out);
+    out.join("\n\n")
+}
+
 // ---- parsing -----------------------------------------------------------------------------------
 
 #[derive(Default)]

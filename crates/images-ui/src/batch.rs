@@ -330,7 +330,7 @@ impl App {
             }
             item.status = Status::Waiting;
             item.seed = random_u64() % 1_000_000_000;
-            requests.push(Request { prompt, negative: negative.clone(), width, height, enlarge: enlarge(self.config.shape, self.config.size), steps, guidance, seed: item.seed, start_from: None, matching: None, mend_faces: self.config.mend_faces, sampler: how.sampler, scheduler: how.scheduler });
+            requests.push(Request { only: None, prompt, negative: negative.clone(), width, height, enlarge: enlarge(self.config.shape, self.config.size), steps, guidance, seed: item.seed, start_from: None, matching: None, mend_faces: self.config.mend_faces, sampler: how.sampler, scheduler: how.scheduler });
             rows.push(i);
         }
         self.save_config();
@@ -340,7 +340,7 @@ impl App {
         let unload_ai = Some(self.ai_model());
         let cancel = Arc::new(AtomicBool::new(false));
         self.running = Some(Running { cancel: cancel.clone(), started: Instant::now(), count: requests.len(), made: 0, step: Step::default(), loading: false, rows: Some(rows) });
-        let _ = self.worker.send(Command::Make(Job { model, lean: self.config.always_save_memory, requests, cancel, batch: true, unload_ai }));
+        let _ = self.worker.send(Command::Make(Job { model, lean: self.config.always_save_memory, requests, touch: None, cancel, batch: true, unload_ai }));
     }
 
     pub fn batch_made(&mut self, row: usize, png: Arc<Vec<u8>>) {

@@ -53,10 +53,23 @@ pub fn read(path: &Path) -> Result<Attached, String> {
     if about.len() > MOST_BYTES {
         return Err(format!("{name} is too large. Files can be up to 50 MB."));
     }
-    let bytes = std::fs::read(path).map_err(|_| format!("{name} can't be opened."))?;
     if PICTURES.contains(&kind.as_str()) {
+        let bytes = std::fs::read(path).map_err(|_| format!("{name} can't be opened."))?;
         return Ok(Attached { picture: picture(&bytes).ok_or_else(|| format!("{name} isn't a picture Fleece can open."))?, name, ..Default::default() });
     }
+    let text = text(path)?;
+    let cut = text.char_indices().nth(MOST_TEXT).map(|(i, _)| i);
+    Ok(Attached { text: text[..cut.unwrap_or(text.len())].into(), cut: cut.is_some(), name, ..Default::default() })
+}
+
+/// Everything a document says.
+pub fn text(path: &Path) -> Result<String, String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+    let kind = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MOST_BYTES) {
+        return Err(format!("{name} is too large. Files can be up to 50 MB."));
+    }
+    let bytes = std::fs::read(path).map_err(|_| format!("{name} can't be opened."))?;
     let text = match kind.as_str() {
         "pdf" => pdf(&bytes).ok_or_else(|| format!("{name} can't be read. It may be damaged or need a password."))?,
         "docx" => docx(&bytes).ok_or_else(|| format!("{name} can't be read. It may be damaged or need a password."))?,
@@ -67,8 +80,7 @@ pub fn read(path: &Path) -> Result<Attached, String> {
         let why = if kind == "pdf" { " It may be a scan, which is a picture of a page." } else { "" };
         return Err(format!("There is no text in {name}.{why}"));
     }
-    let cut = text.char_indices().nth(MOST_TEXT).map(|(i, _)| i);
-    Ok(Attached { text: text[..cut.unwrap_or(text.len())].into(), cut: cut.is_some(), name, ..Default::default() })
+    Ok(text.into())
 }
 
 fn picture(bytes: &[u8]) -> Option<String> {

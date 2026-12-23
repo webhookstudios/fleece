@@ -9,6 +9,8 @@ Fleece can now make pictures and speech, answer questions about your files, work
 - **Better faces:** small faces are found, drawn again up close and blended back in. **Extra** adds a second, closer pass, and you can turn it off.
 - **See batch pictures large:** click a finished picture in the list to open it, then use the arrows to step through the rest.
 - **Private:** pictures and descriptions stay in memory unless you save a picture. **Save all** can add a list of the descriptions, which is off unless you turn it on. They are never sent anywhere.
+- **Fix part of a picture:** paint over a spot, then say what should be there, take it away, or have it drawn better. Everything you don't paint stays exactly as it was. Works on your own pictures too. Taking things away needs a 208 MB add-on.
+- **Enlarge:** make a picture two or four times larger with sharper edges. This needs a 67 MB add-on.
 - **Only if you want it:** the image engine and models are downloaded when you ask. The recommended set is about 11 GB.
 - **What it needs:** a graphics card with Vulkan and 8 GB of memory or more. On Linux, Images needs Ubuntu 24.04 or newer; the rest of Fleece still works on 22.04.
 
@@ -17,6 +19,16 @@ Fleece can now make pictures and speech, answer questions about your files, work
 - **Another new tab:** type, paste or open text and hear it in one of 13 natural voices, American or British. Save it as MP3 or WAV.
 - **Yours to use:** the voices' license allows using what you make, also in paid work.
 - **No graphics card needed:** the voices are a 170 MB download. English only for now.
+
+- **Write down:** turn a recording or a video's sound into text, with times, and save it as text or subtitles. It needs a 78 MB or 250 MB download. Recordings are never kept.
+
+## More in Chat
+
+- **Talk instead of typing:** press the microphone, speak, and your words appear in the message box to check before you send them.
+- **Ask about a whole folder:** point a chat at a folder of PDFs, Word documents and text. Fleece finds the parts that fit each question, and every answer lists the files it looked in.
+- **Saved instructions:** write instructions once, such as "Proofread this", and pick them for any chat.
+- **Edit a message** you sent and send it again, or have an answer **read aloud**.
+- **Rename, pin and save chats:** use the ⋯ beside a chat. Save one as a Word document or Markdown.
 
 ## Files and pictures in Chat
 
@@ -52,6 +64,9 @@ Fleece can now make pictures and speech, answer questions about your files, work
 - Tables in answers use the full width with readable columns, line breaks inside them work, and special hyphens and symbols no longer show as boxes.
 - Clearer messages when a model can't be downloaded.
 - The Privacy page lists every place Fleece connects to, and when.
+- Easier to read in light themes: the words on selected buttons, links and text boxes stand out.
+- Settings and other windows scroll when Fleece's window is small, and the top bar no longer overlaps.
+- Images > Batch writes as many pictures as you ask for, even for a narrow subject.
 
 ## Installing
 

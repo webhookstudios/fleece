@@ -157,6 +157,8 @@ pub struct Picture {
     pub steps: u32,
     pub guidance: f32,
     pub seed: u64,
+    /// One the user opened, or made from one. It may show a real person.
+    pub added: bool,
 }
 
 impl Picture {

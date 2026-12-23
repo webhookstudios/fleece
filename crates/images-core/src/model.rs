@@ -89,6 +89,14 @@ pub const CLIP_VISION: &str = "clip_vision/clip_vision_h.safetensors";
 pub const STYLE_ADAPTER: &str = "ipadapter/ip-adapter-plus_sdxl_vit-h.safetensors";
 pub const FACE_ADAPTER: &str = "ipadapter/ip-adapter-plus-face_sdxl_vit-h.safetensors";
 
+/// The add-on that makes finished pictures larger.
+pub const SHARPER: &str = "sharper";
+pub const ENLARGER: &str = "upscale_models/RealESRGAN_x4plus.pth";
+
+/// The add-on that takes things out of pictures.
+pub const REMOVER: &str = "remover";
+pub const REMOVER_FILE: &str = "remove/lama_fp32.onnx";
+
 /// Everything on offer; the first is the default image model.
 pub const PACKS: &[Pack] = &[
     Pack {
@@ -113,6 +121,26 @@ pub const PACKS: &[Pack] = &[
             Part { path: "ipadapter/ip-adapter-plus_sdxl_vit-h.safetensors", size: 847517512, sha256: "3f5062b8400c94b7159665b21ba5c62acdcd7682262743d7f2aefedef00e6581", url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors" },
             Part { path: "ipadapter/ip-adapter-plus-face_sdxl_vit-h.safetensors", size: 847517512, sha256: "677ad8860204f7d0bfba12d29e6c31ded9beefdf3e4bbd102518357d31a292c1", url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/sdxl_models/ip-adapter-plus-face_sdxl_vit-h.safetensors" },
         ],
+        image: None,
+    },
+    Pack {
+        id: SHARPER,
+        name: "Real-ESRGAN x4plus",
+        why: "Makes a finished picture, or one of yours, two or four times larger and sharper.",
+        page: "https://github.com/xinntao/Real-ESRGAN",
+        license: "BSD 3-Clause",
+        recommended: false,
+        parts: &[Part { path: ENLARGER, size: 67040989, sha256: "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1", url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth" }],
+        image: None,
+    },
+    Pack {
+        id: REMOVER,
+        name: "LaMa",
+        why: "Takes things out of a picture and fills in what was behind them.",
+        page: "https://huggingface.co/Carve/LaMa-ONNX",
+        license: "Apache 2.0",
+        recommended: false,
+        parts: &[Part { path: REMOVER_FILE, size: 208044816, sha256: "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6", url: "https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx" }],
         image: None,
     },
     Pack {

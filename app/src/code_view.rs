@@ -640,8 +640,13 @@ fn assistant(app: &mut FleeceApp, ui: &mut Ui) {
     egui::Frame::new().inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
         ui.horizontal(|ui| {
             let on = app.code().agent.on;
+            let waiting = !on && app.code().agent.waiting().is_some();
             for (label, agent, tip) in [("Ask", false, "Answers questions and suggests changes to the open file"), ("Agent", true, "Works on the project by itself: files, commands and fixes")] {
-                if ui.selectable_label(on == agent, RichText::new(label).strong()).on_hover_text(tip).clicked() && on != agent {
+                let r = ui.selectable_label(on == agent, RichText::new(label).strong());
+                if agent && waiting {
+                    ui.painter().circle_filled(r.rect.right_top() + Vec2::new(-4.0, 5.0), 4.0, p.accent);
+                }
+                if r.on_hover_text(if agent && waiting { "The agent is waiting for your answer" } else { tip }).clicked() && on != agent {
                     app.code().agent.on = agent;
                     app.config.agent_on = agent;
                     app.save_config();

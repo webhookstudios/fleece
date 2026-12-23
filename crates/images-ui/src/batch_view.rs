@@ -212,7 +212,16 @@ fn list(app: &mut App, ui: &mut Ui) {
     if let Some(r) = app.running.as_ref().filter(|r| r.rows.is_some()) {
         let within = if r.step.stage == "sampling" && r.step.total > 0 { r.step.done as f32 / r.step.total as f32 } else { 0.0 };
         let text = if r.loading { "Loading the model…".to_string() } else { format!("Picture {} of {}", (r.made + 1).min(r.count), r.count) };
-        ui.add(egui::ProgressBar::new((r.made as f32 + within) / r.count as f32).fill(p.accent_bg).text(text));
+        let along = (!r.loading).then_some((r.made as f32 + within) / r.count as f32);
+        let mut stop = false;
+        ui.horizontal(|ui| {
+            stop = kit::progress_ring(ui, along, "Stop").clicked();
+            ui.label(text);
+            ui.label(RichText::new(format!("{} s", r.started.elapsed().as_secs())).color(p.muted));
+        });
+        if stop {
+            app.cancel();
+        }
     }
     ui.add_space(6.0);
     if app.batch.list.items.is_empty() {
@@ -318,7 +327,7 @@ pub(crate) fn preview(app: &mut App, ctx: &egui::Context) {
     let image = app.texture(id, &png, false).map(|t| (t.resolution_vec2(), t)).or(small.map(|t| (t.resolution_vec2() * 100.0, t)));
     let room = ctx.content_rect().size() - vec2(80.0, 190.0);
     let (mut step, mut save, mut close) = (0isize, false, false);
-    let r = egui::Modal::new(egui::Id::unique("batch-preview")).show(ctx, |ui| {
+    let r = kit::modal(ctx, "batch-preview").show(ctx, |ui| {
         let p = kit::palette(ui.ctx());
         // Never larger than the picture itself, and wide enough for the buttons.
         let most = vec2(room.x.min(1024.0), room.y.min(1024.0)).max(vec2(320.0, 160.0));

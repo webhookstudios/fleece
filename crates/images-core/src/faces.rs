@@ -173,6 +173,7 @@ pub fn mend(engine: &mut Engine, made: &[u8], req: &Request, cancel: &AtomicBool
                 start_from: Some((Arc::from(start), change)),
                 sampler: req.sampler,
                 scheduler: req.scheduler,
+                only: None,
                 matching: None,
                 mend_faces: 0,
             };

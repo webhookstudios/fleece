@@ -22,6 +22,8 @@
 //!   theme:<id> | scheme:<light|dark>
 //!   batchadd:<file>    a finished row in Images > Batch
 //!   click:<x> <y> | key:<name>  a real click or key press, in points
+//!   window:<w>x<h>     resize the window
+//!   type:<words>       type, with + for a space
 //!   shape:<n> | size:<n>  the picture's shape and size in Images
 //!   dump               print the open file and the chat to stdout
 
@@ -224,6 +226,11 @@ impl Shots {
                 }
             }
             "chat" => app.set_mode(Mode::Chat),
+            "listen" => {
+                app.set_mode(Mode::Speech);
+                app.writing_down = true;
+            }
+            "hear" => app.write_down(arg.into()),
             "code" => app.set_mode(Mode::Code),
             "images" => {
                 app.set_mode(Mode::Images);
@@ -265,6 +272,30 @@ impl Shots {
                 }
                 return;
             }
+            // "openpic:file" opens a picture; "paint:x y width words" fixes a spot; "larger:2".
+            "openpic" => {
+                if let Some(images) = &mut app.images {
+                    images.open_picture(std::path::Path::new(arg));
+                }
+            }
+            "paint" | "larger" => {
+                let Some(images) = &mut app.images else { return };
+                if first {
+                    if cmd == "larger" {
+                        images.enlarge(arg.parse().unwrap_or(2));
+                    } else {
+                        images.try_fix(arg);
+                    }
+                    return;
+                }
+                if images.running.is_none() || el > Duration::from_secs(600) {
+                    if let Some(why) = &images.error {
+                        eprintln!("{cmd}: {why}");
+                    }
+                    self.next();
+                }
+                return;
+            }
             "ref" | "use" | "similar" | "savepic" | "shape" | "size" => {
                 if let Some(images) = &mut app.images {
                     match cmd {
@@ -287,6 +318,7 @@ impl Shots {
                     }
                 }
             }
+            "folder" => app.set_folder(Some(arg.into())),
             "batchadd" => {
                 if let Some(images) = &mut app.images
                     && let Err(e) = images_ui::add_finished(images, std::path::Path::new(arg))
@@ -299,6 +331,23 @@ impl Shots {
                     let pos = egui::pos2(x, y);
                     let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
                     self.input.extend([vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]]);
+                }
+            }
+            "window" => {
+                if let Some((w, h)) = arg.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+                }
+            }
+            "type" => self.input.push_back(vec![egui::Event::Text(arg.replace('+', " "))]),
+            // "drag:x y x2 y2"
+            "drag" => {
+                if let [x, y, x2, y2] = arg.split(' ').filter_map(|v| v.parse::<f32>().ok()).collect::<Vec<_>>()[..] {
+                    let at = |t: f32| egui::pos2(x + (x2 - x) * t, y + (y2 - y) * t);
+                    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                    self.input.extend([vec![egui::Event::PointerMoved(at(0.0))], vec![button(at(0.0), true)]]);
+                    self.input.extend((1..=10).map(|i| vec![egui::Event::PointerMoved(at(i as f32 / 10.0))]));
+                    self.input.push_back(vec![button(at(1.0), false)]);
                 }
             }
             "key" => {

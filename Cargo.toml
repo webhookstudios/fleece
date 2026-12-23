@@ -35,5 +35,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 lto = "thin"
 strip = true
 
+# Made of long loops over sound.
+[profile.dev.package.speech-core]
+opt-level = 2
+
 [profile.dev.package."*"]
 opt-level = 2

@@ -8,7 +8,7 @@ use crate::app::App;
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
     if app.ask_close {
-        egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+        kit::modal(ctx, "unsaved").show(ctx, |ui| {
             let n = app.unsaved();
             ui.set_max_width(360.0);
             ui.label(sedge_kit::display(format!("Close without saving {n} picture{}?", if n == 1 { "" } else { "s" }), 18.0));
@@ -29,7 +29,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         crate::batch_view::preview(app, ctx);
     }
     if app.settings {
-        let r = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
+        let r = kit::modal(ctx, "settings").show(ctx, |ui| {
             ui.set_width(480.0);
             ui.label(kit::display("Settings", 20.0));
             ui.add_space(6.0);

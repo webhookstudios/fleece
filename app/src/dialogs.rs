@@ -20,10 +20,20 @@ fn window(title: &str) -> egui::Window<'_> {
     egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
 }
 
+/// What's in a tall window: it scrolls when the main window is too low to show all of it.
+fn tall(ui: &mut Ui, around: f32, add: impl FnOnce(&mut Ui)) {
+    let height = (ui.ctx().content_rect().height() - around).max(160.0);
+    egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink([false, true]).show(ui, |ui| {
+        // Clear of the scroll bar.
+        ui.set_max_width(ui.available_width() - 14.0);
+        add(ui);
+    });
+}
+
 /// A modal question with buttons (right to left: the last one is the main one).
 pub fn modal(ctx: &egui::Context, id: &str, heading: &str, body: &str, buttons: &[(&str, bool)]) -> Option<usize> {
     let mut out = None;
-    let r = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
+    let r = kit::modal(ctx, id).show(ctx, |ui| {
         let w = if buttons.len() > 2 { 600.0 } else { 420.0 };
         ui.set_width(w);
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -51,6 +61,7 @@ pub fn modal(ctx: &egui::Context, id: &str, heading: &str, body: &str, buttons: 
 pub fn show(app: &mut FleeceApp, ctx: &egui::Context) {
     welcome(app, ctx);
     settings(app, ctx);
+    instructions(app, ctx);
     models(app, ctx);
     policies(app, ctx);
     about(app, ctx);
@@ -79,9 +90,10 @@ fn welcome(app: &mut FleeceApp, ctx: &egui::Context) {
     let mut policies = None;
     let mut done = false;
     let mut offline = app.config.offline;
-    egui::Modal::new(egui::Id::unique("welcome")).show(ctx, |ui| {
+    kit::modal(ctx, "welcome").show(ctx, |ui| {
         ui.set_width(540.0);
         let p = kit::palette(ui.ctx());
+        tall(ui, 130.0, |ui| {
         ui.vertical_centered(|ui| {
             ui.add_space(6.0);
             ui.add(egui::Image::new(egui::include_image!("../assets/fleece-256.png")).fit_to_exact_size(Vec2::splat(64.0)));
@@ -117,6 +129,7 @@ fn welcome(app: &mut FleeceApp, ctx: &egui::Context) {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| kit::shared::toggle(ui, &mut offline));
             });
         });
+        });
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             for (label, tab) in [("Privacy", crate::policies::Tab::Privacy), ("Terms", crate::policies::Tab::Terms), ("Licenses", crate::policies::Tab::Credits)] {
@@ -149,7 +162,7 @@ fn setting_row(ui: &mut Ui, title: &str, about: &str, control: impl FnOnce(&mut 
         ui.set_min_height(44.0);
         ui.vertical(|ui| {
             // A set width: left to itself, the text wraps to a few letters a line.
-            ui.set_width(320.0);
+            ui.set_width((ui.available_width() - 170.0).max(320.0));
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(title);
             ui.add(egui::Label::new(RichText::new(about).size(12.5).color(p.muted)).wrap());
@@ -170,6 +183,7 @@ fn settings(app: &mut FleeceApp, ctx: &egui::Context) {
     let mut models = false;
     window("Settings").open(&mut open).show(ctx, |ui| {
         ui.set_width(520.0);
+        tall(ui, 110.0, |ui| {
         let p = kit::palette(ui.ctx());
         let mut offline = app.config.offline;
         setting_row(ui, "Offline mode", "Fleece makes no internet connections. Your chats and files are never sent, on or off", |ui| {
@@ -215,11 +229,15 @@ fn settings(app: &mut FleeceApp, ctx: &egui::Context) {
         ui.label(kit::display("Instructions for every chat", 17.0));
         ui.label(RichText::new("Sent first in every conversation, for example \"Answer briefly\".").color(p.muted));
         save |= ui.add(egui::TextEdit::multiline(&mut c.system_prompt).desired_rows(4).desired_width(f32::INFINITY)).changed();
+        if ui.button(format!("{}  Saved instructions", icons::LIST_BULLETS)).on_hover_text("Instructions you pick for one chat").clicked() {
+            app.dialogs.instructions = Some(0);
+        }
         ui.add_space(12.0);
         ui.label(kit::display("Models", 17.0));
         if ui.button(format!("{}  Get and manage models", icons::DOWNLOAD_SIMPLE)).on_hover_text("Recommended models, custom names, free up space").clicked() {
             models = true;
         }
+        });
     });
     if save {
         app.save_config();
@@ -229,6 +247,61 @@ fn settings(app: &mut FleeceApp, ctx: &egui::Context) {
         app.dialogs.models = Some(app.mode == Mode::Code);
     }
     app.dialogs.settings = open;
+}
+
+/// The saved instructions: names on the left, the one being changed on the right.
+fn instructions(app: &mut FleeceApp, ctx: &egui::Context) {
+    let Some(mut at) = app.dialogs.instructions else { return };
+    let mut open = true;
+    let mut save = false;
+    window("Saved instructions").open(&mut open).show(ctx, |ui| {
+        ui.set_width(620.0);
+        let p = kit::palette(ui.ctx());
+        ui.label(RichText::new("Tell the model how to answer, then pick it under the message box. Each chat uses the one you pick.").color(p.muted));
+        ui.add_space(10.0);
+        let list = &mut app.config.instructions;
+        at = at.min(list.len().saturating_sub(1));
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(180.0);
+                egui::ScrollArea::vertical().id_salt("names").max_height(250.0).show(ui, |ui| {
+                    for (i, it) in list.iter().enumerate() {
+                        let name = if it.name.trim().is_empty() { "No name" } else { &it.name };
+                        if ui.add_sized(Vec2::new(172.0, 32.0), egui::Button::selectable(i == at, name).truncate()).clicked() {
+                            at = i;
+                        }
+                    }
+                });
+                if ui.button(format!("{}  Add", icons::PLUS)).clicked() {
+                    list.push(fleece_core::store::Instructions { id: fleece_core::new_id(), name: "New instructions".into(), text: String::new() });
+                    at = list.len() - 1;
+                    save = true;
+                }
+            });
+            ui.add_space(10.0);
+            ui.vertical(|ui| {
+                let Some(it) = list.get_mut(at) else {
+                    ui.label(RichText::new("None yet. Add one to start.").color(p.muted));
+                    return;
+                };
+                ui.label("Name");
+                save |= ui.add(egui::TextEdit::singleline(&mut it.name).desired_width(f32::INFINITY)).changed();
+                ui.add_space(4.0);
+                ui.label("Instructions");
+                egui::ScrollArea::vertical().id_salt("text").max_height(200.0).show(ui, |ui| {
+                    save |= ui.add(egui::TextEdit::multiline(&mut it.text).hint_text("For example: Answer in Spanish, and keep it short.").desired_rows(9).desired_width(f32::INFINITY)).changed();
+                });
+                if ui.button(format!("{}  Delete", icons::TRASH)).clicked() {
+                    list.remove(at);
+                    save = true;
+                }
+            });
+        });
+    });
+    if save {
+        app.save_config();
+    }
+    app.dialogs.instructions = open.then_some(at);
 }
 
 // ---- models ------------------------------------------------------------------------------------
@@ -348,7 +421,7 @@ pub fn agent_guide(app: &mut FleeceApp, ctx: &egui::Context) {
         .collect();
     installed.sort_by(|a, b| (a.1.unwrap_or(Suit::No), &a.0).cmp(&(b.1.unwrap_or(Suit::No), &b.0)));
     let (mut pick, mut close, mut start) = (None, false, false);
-    let r = egui::Modal::new(egui::Id::unique("agent-guide")).show(ctx, |ui| {
+    let r = kit::modal(ctx, "agent-guide").show(ctx, |ui| {
         ui.set_width(560.0);
         ui.label(kit::display("Which models can be an agent?", 20.0));
         ui.add_space(4.0);
@@ -797,7 +870,7 @@ fn about(app: &mut FleeceApp, ctx: &egui::Context) {
             ui.label(kit::display("Fleece", 26.0));
             ui.label(RichText::new(format!("Version {}", crate::VERSION)).color(p.muted));
             ui.add_space(6.0);
-            ui.label("A chat window for your local Ollama models.");
+            ui.label("Chat, code, pictures and speech with AI on your own computer.");
             ui.label(RichText::new("Part of the Sedge family of apps.").color(p.muted));
             ui.add_space(6.0);
             ui.label(RichText::new("© webhookstudios · GPL-2.0-or-later").size(12.5).color(p.muted));
@@ -1049,7 +1122,7 @@ fn name_ask(app: &mut FleeceApp, ctx: &egui::Context) {
     };
     let mut done = false;
     let mut cancel = false;
-    egui::Modal::new(egui::Id::unique("name-ask")).show(ctx, |ui| {
+    kit::modal(ctx, "name-ask").show(ctx, |ui| {
         ui.set_width(380.0);
         ui.label(kit::display(title, 20.0));
         ui.add_space(6.0);

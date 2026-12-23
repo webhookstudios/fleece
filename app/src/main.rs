@@ -105,11 +105,26 @@ impl eframe::App for Shell {
             a.save_config();
         }
         self.0.frame_end(&ctx);
+        open_links(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.0.on_exit();
     }
+}
+
+/// Opens clicked links in the web browser. Left to eframe they'd do nothing: it is built without
+/// its own way to open them.
+fn open_links(ctx: &egui::Context) {
+    ctx.output_mut(|o| {
+        o.commands.retain(|c| match c {
+            egui::OutputCommand::OpenUrl(link) => {
+                let _ = open::that_detached(&link.url);
+                false
+            }
+            _ => true,
+        });
+    });
 }
 
 fn main() -> eframe::Result {

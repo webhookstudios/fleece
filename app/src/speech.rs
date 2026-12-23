@@ -308,7 +308,7 @@ fn set_up(speech: &mut Speech, ui: &mut Ui) {
         problem(speech, ui);
         ui.add_space(10.0);
         ui.label(RichText::new("English, American and British. The voices are Kokoro's, under the Apache 2.0 license: the speech you make is yours to use, also in paid work.").size(12.5).color(p.muted));
-        ui.hyperlink_to(RichText::new("About the voices").size(12.5), voices::PAGE);
+        ui.hyperlink_to(RichText::new("About the voices").size(12.5).color(p.accent), voices::PAGE);
     });
 }
 

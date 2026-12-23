@@ -27,6 +27,7 @@ Fleece can now make pictures and speech, answer questions about your files, work
 - **Offline mode:** one button at the top blocks every internet connection Fleece makes.
 - **Keep chats** and **Keep Code history:** two switches in Settings. Turn one off to clear your chats, or forget your recent projects, whenever Fleece closes.
 - Code: the Output panel no longer grows until it covers the editor.
+- Links on the Images pages open in your web browser again.
 - **A first-launch page** says what stays private, when Fleece goes online, and what the licenses mean. Nothing you do is collected, online or offline.
 - **Only local models:** models that run on Ollama's servers are no longer listed.
 

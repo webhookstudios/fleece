@@ -217,7 +217,7 @@ fn settings(app: &mut FleeceApp, ctx: &egui::Context) {
         ui.label(kit::display("Answers", 17.0));
         let c = &mut app.config;
         setting_row(ui, "Creativity", "Lower is more focused, higher is more varied", |ui| {
-            save |= ui.add(egui::Slider::new(&mut c.temperature, 0.0..=2.0).step_by(0.1).fixed_decimals(1)).changed();
+            save |= kit::slider(ui, egui::Slider::new(&mut c.temperature, 0.0..=2.0).step_by(0.1).fixed_decimals(1)).changed();
         });
         setting_row(ui, "Memory length", "Tokens. Larger remembers more and uses more memory", |ui| {
             save |= ui.add(egui::DragValue::new(&mut c.num_ctx).range(1024..=131072).speed(256.0)).changed();

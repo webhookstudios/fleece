@@ -59,6 +59,7 @@ Fleece can now make pictures and speech, answer questions about your files, work
 
 ## Smaller changes
 
+- Sliders have a smaller handle, and the number beside them lines up.
 - Download progress is now a ring that closes as the download goes on, with the stop button inside.
 - Settings: names and descriptions no longer get squeezed into a narrow column, and the thinking option is a clear on/off switch.
 - Tables in answers use the full width with readable columns, line breaks inside them work, and special hyphens and symbols no longer show as boxes.

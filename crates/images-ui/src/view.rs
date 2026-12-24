@@ -133,7 +133,7 @@ fn side(app: &mut App, ui: &mut Ui) {
         if app.image_settings().guidance.is_none() {
             heading(ui, "Stick to the words");
             ui.spacing_mut().slider_width = ui.available_width() - 56.0;
-            ui.add(egui::Slider::new(&mut app.config.guidance, 1.0..=10.0).step_by(0.5).fixed_decimals(1))
+            kit::slider(ui, egui::Slider::new(&mut app.config.guidance, 1.0..=10.0).step_by(0.5).fixed_decimals(1))
                 .on_hover_text("Higher follows the description more closely; lower is looser and more natural");
         }
         heading(ui, "Seed");
@@ -339,7 +339,7 @@ fn reference(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
         ui.label(RichText::new("Similarity").size(12.5));
         ui.spacing_mut().slider_width = (ui.available_width() - 56.0).clamp(60.0, 180.0);
-        ui.add(egui::Slider::new(&mut app.similarity, 0.0..=100.0).step_by(5.0).fixed_decimals(0).suffix("%")).on_hover_text("How closely to follow the picture");
+        kit::slider(ui, egui::Slider::new(&mut app.similarity, 0.0..=100.0).step_by(5.0).fixed_decimals(0).suffix("%")).on_hover_text("How closely to follow the picture");
     });
     if app.reference_use != Use::Layout && !app.can_match() {
         ui.horizontal(|ui| {

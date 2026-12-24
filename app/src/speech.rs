@@ -359,7 +359,7 @@ fn voice_panel(app: &mut FleeceApp, speech: &mut Speech, ui: &mut Ui) {
                 });
             });
             ui.spacing_mut().slider_width = ui.available_width();
-            let r = ui.add(egui::Slider::new(&mut app.config.speech_speed, 0.5..=2.0).step_by(0.05).show_value(false));
+            let r = kit::slider(ui, egui::Slider::new(&mut app.config.speech_speed, 0.5..=2.0).step_by(0.05).show_value(false));
             if r.drag_stopped() || r.changed() && !r.dragged() {
                 app.save_config();
             }
@@ -481,7 +481,7 @@ fn player_bar(app: &mut FleeceApp, speech: &mut Speech, ui: &mut Ui) {
                     ui.label(RichText::new(length).monospace());
                     let mut at = track.position();
                     ui.spacing_mut().slider_width = (ui.available_width() - 12.0).max(40.0);
-                    if ui.add(egui::Slider::new(&mut at, 0.0..=track.length().max(0.01)).show_value(false).trailing_fill(true)).changed() {
+                    if kit::slider(ui, egui::Slider::new(&mut at, 0.0..=track.length().max(0.01)).show_value(false).trailing_fill(true)).changed() {
                         track.seek(at);
                     }
                 });

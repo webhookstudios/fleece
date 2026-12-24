@@ -338,6 +338,21 @@ pub fn suggested_button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.add(egui::Button::new(RichText::new(text).color(p.accent_fg).strong()).fill(p.accent_bg).corner_radius(CornerRadius::same(10)))
 }
 
+/// A slider with a small knob. Use this, never a bare `ui.add(egui::Slider…)`: that one sizes
+/// its knob from the button height, which is far too big here.
+pub fn slider(ui: &mut Ui, slider: egui::Slider<'_>) -> egui::Response {
+    ui.scope(|ui| {
+        // The number beside it gets the same height, or it would hang below the track.
+        ui.spacing_mut().interact_size.y = 20.0;
+        ui.spacing_mut().button_padding.y = 1.0;
+        // A track that shows against the panel even when the value is at zero.
+        let track = ui.visuals().weak_text_color().gamma_multiply(0.5);
+        ui.visuals_mut().widgets.inactive.bg_fill = track;
+        ui.add(slider)
+    })
+    .inner
+}
+
 /// A soft card frame.
 pub fn card(ui: &Ui) -> egui::Frame {
     let p = palette(ui.ctx());

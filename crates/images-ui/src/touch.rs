@@ -296,7 +296,7 @@ pub fn bar(app: &mut App, ui: &mut Ui) {
             ui.add_space(8.0);
             ui.label(RichText::new("Brush").size(12.5));
             ui.spacing_mut().slider_width = 110.0;
-            ui.add(egui::Slider::new(&mut f.brush, 0.02..=0.3).show_value(false));
+            kit::slider(ui, egui::Slider::new(&mut f.brush, 0.02..=0.3).show_value(false));
             if ui.add_enabled(!f.strokes.is_empty(), egui::Button::new("Undo")).on_hover_text("Take back the last line").clicked() {
                 f.strokes.pop();
                 f.shown = None;

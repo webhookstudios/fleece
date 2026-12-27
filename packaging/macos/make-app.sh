@@ -25,5 +25,7 @@ codesign --force --deep --sign - "$APP"
 mkdir "$WORK/dmg"
 cp -R "$APP" "$WORK/dmg/"
 ln -s /Applications "$WORK/dmg/Applications"
-hdiutil create -volname Fleece -srcfolder "$WORK/dmg" -ov -format UDZO "$ROOT/dist/Fleece-$VERSION-mac-$ARCH.dmg"
+# Set the image size: hdiutil's own guess can be too small ("No space left on device").
+SIZE_MB=$(( $(du -sm "$WORK/dmg" | awk '{print $1}') + 64 ))
+hdiutil create -volname Fleece -srcfolder "$WORK/dmg" -size "${SIZE_MB}m" -fs HFS+ -ov -format UDZO "$ROOT/dist/Fleece-$VERSION-mac-$ARCH.dmg"
 rm -rf "$WORK"

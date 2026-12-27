@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "fleece"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "fleece-core"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -1286,7 +1286,7 @@ dependencies = [
 
 [[package]]
 name = "fleece-net"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "ureq",
 ]
@@ -1817,7 +1817,7 @@ dependencies = [
 
 [[package]]
 name = "images-core"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "images-ui"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "base64 0.22.1",
  "egui",
@@ -3725,7 +3725,7 @@ dependencies = [
 
 [[package]]
 name = "sedge-kit"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "egui",
  "egui-phosphor",
@@ -3986,7 +3986,7 @@ dependencies = [
 
 [[package]]
 name = "speech-core"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "flate2",
  "images-core",

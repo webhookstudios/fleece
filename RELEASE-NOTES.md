@@ -1,6 +1,10 @@
-# Fleece 2.2.0
+# Fleece 2.2.1
 
 Fleece can now make pictures and speech, answer questions about your files, work on code by itself, and run bigger and better models. All of it runs on your own computer.
+
+## Also
+
+- **New: AppImage for Linux.** One file that runs without installing.
 
 ## Images
 
@@ -73,9 +77,9 @@ Fleece can now make pictures and speech, answer questions about your files, work
 
 | System | File |
 | --- | --- |
-| Linux (Ubuntu 22.04 or newer) | `fleece_2.2.0_amd64.deb` |
-| Windows 10 and 11 | `Fleece-2.2.0-windows-x64-setup.exe` |
-| Mac | `Fleece-2.2.0-mac-universal.dmg` |
+| Linux (Ubuntu 22.04 or newer) | `fleece_2.2.1_amd64.deb`, or `Fleece-2.2.1-linux-x86_64.AppImage` |
+| Windows 10 and 11 | `Fleece-2.2.1-windows-x64-setup.exe` |
+| Mac | `Fleece-2.2.1-mac-universal.dmg` |
 
 The Windows and Mac files aren't signed with a paid certificate. On Windows choose **More info**, then **Run anyway**. On a Mac, open the app once, then choose **Open Anyway** under System Settings › Privacy & Security.
 
